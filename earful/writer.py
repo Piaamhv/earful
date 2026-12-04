@@ -48,6 +48,10 @@ SPOKEN_RULES = """Write for the EAR, not the page:
 - Be accurate. If the source material is given, stay faithful to it; don't invent facts, numbers or quotes."""
 
 
+def _breaks_on(req: dict) -> bool:
+    return req.get("music") in ("calm", "upbeat") and (req.get("music_use") or "both") in ("breaks", "both")
+
+
 def write_outline(llm: LLM, req: dict, source_text: str) -> dict:
     system = (
         "You are the head writer of a top-quality podcast. You plan episodes that are clear, "
@@ -102,6 +106,14 @@ def write_section(llm: LLM, req: dict, source_text: str, outline: dict, index: i
         'neutral, excited, curious, amused, surprised, warm, thoughtful, serious.\n'
         'Reply with JSON: {"lines": [{"speaker": ' + speakers + ', "tone": "curious", "text": "..."}]}'
     )
+    if _breaks_on(req):
+        user += (
+            '\nMUSIC BREAKS: this show cuts to short music breaks, like a stylish radio show. Mark a line with '
+            '"break_before": true when a few seconds of music should play just before it: typically after the opening, '
+            'between big topics and before the wrap-up. Follow any wishes from the listener about music breaks '
+            '(how many, where). The line before a break can lead into it and the line after can come back from it, '
+            'briefly and naturally ("After a quick break, let\'s get into...", "Okay, we\'re back."), but not every time.'
+        )
     data = llm.chat_json(system, user, max_tokens=6000)
     lines = []
     valid = {"A"} if len(req["hosts"]) == 1 else {"A", "B"}
@@ -110,8 +122,11 @@ def write_section(llm: LLM, req: dict, source_text: str, outline: dict, index: i
         text = str(line.get("text", "")).strip()
         tone = str(line.get("tone", "neutral")).strip().lower()
         if text:
-            lines.append({"speaker": speaker if speaker in valid else "A", "text": text,
-                          "tone": tone if tone in TONES else "neutral", "section": index})
+            item = {"speaker": speaker if speaker in valid else "A", "text": text,
+                    "tone": tone if tone in TONES else "neutral", "section": index}
+            if _breaks_on(req) and line.get("break_before") is True:
+                item["break_before"] = True
+            lines.append(item)
     if not lines:
         raise ValueError(f"The LLM wrote an empty section {index + 1}. Try again or try another model.")
     return lines

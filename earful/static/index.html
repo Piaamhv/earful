@@ -68,9 +68,13 @@
               <option value="Persian">Persian (Farsi)</option>
             </select>
           </div>
-          <div class="row between"><span>Background music</span>
+          <div class="row between"><span>Music</span>
             <div class="segmented" id="music"><button data-m="off" class="on">Off</button><button data-m="calm">Calm</button><button data-m="upbeat">Upbeat</button></div>
           </div>
+          <div class="row between hidden" id="music-use-row"><span>Use music for</span>
+            <div class="segmented" id="music-use"><button data-u="background">Background</button><button data-u="breaks">Breaks</button><button data-u="both" class="on">Both</button></div>
+          </div>
+          <p class="row-note hidden" id="music-note"></p>
         </div>
       </div>
 
@@ -210,6 +214,16 @@
         <div class="row between"><span class="muted" id="s-test-out">Your key stays on this Mac.</span><button class="secondary" id="s-test">Test</button></div>
       </div>
       <p class="footnote">For a fully offline setup, install Ollama, run <code>ollama pull llama3.1:8b</code>, and pick “Ollama (local)”.</p>
+    </div>
+
+    <div class="group">
+      <div class="group-title">Natural Persian voices <span class="muted">Microsoft Azure, optional</span></div>
+      <div class="card">
+        <div class="row between"><span>Region</span><input id="s-az-region" placeholder="e.g. westeurope"></div>
+        <div class="row between"><span>Speech key</span><input id="s-az-key" type="password" placeholder="paste Key 1"></div>
+        <div class="row between"><span class="muted" id="s-az-out">Used only for Persian voices Dilara and Farid.</span><button class="secondary" id="s-az-test">Test</button></div>
+      </div>
+      <p class="footnote">In the Azure portal, create a “Speech” resource (the free tier gives 500,000 characters a month, several episodes), then copy its Key 1 and Region here. Only the lines being spoken are sent to Azure.</p>
     </div>
 
     <div class="group">

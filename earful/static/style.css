@@ -339,3 +339,6 @@ input[type=range]::-webkit-slider-thumb {
 
 /* Right-to-left text (Persian) */
 .line .text[dir="auto"] { unicode-bidi: plaintext; }
+
+/* Small explanatory line inside a card */
+.row-note { color: var(--muted); font-size: 12px; margin: -4px 0 10px; }

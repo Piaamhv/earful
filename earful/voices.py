@@ -1,13 +1,17 @@
-"""Local voices: Kokoro (natural neural voices, 9 languages) and Piper (Persian). Nothing is sent online."""
+"""Voices. Local: Kokoro (natural neural voices, 9 languages) and Piper (basic offline Persian).
+Online, optional: Microsoft Azure's Persian voices (Dilara, Farid), which sound far more natural;
+only the line of script being spoken is sent, with your own Azure key."""
 from __future__ import annotations
 
 import re
 import threading
+import time
+from xml.sax.saxutils import escape
 
 import numpy as np
 import requests
 
-from .config import KOKORO_MODEL, KOKORO_MODEL_URL, KOKORO_VOICES, KOKORO_VOICES_URL, MODELS_DIR
+from .config import KOKORO_MODEL, KOKORO_MODEL_URL, KOKORO_VOICES, KOKORO_VOICES_URL, MODELS_DIR, load_settings
 
 SAMPLE_RATE = 24_000
 
@@ -196,6 +200,65 @@ def piper_say(text: str, vid: str, speed: float = 1.0) -> np.ndarray:
     return np.concatenate(pieces) if pieces else np.zeros(1, dtype=np.float32)
 
 
+# ---------------------------------------------------------------- Microsoft Azure (natural Persian, online)
+AZURE_VOICES = {  # id -> display name
+    "fa-IR-DilaraNeural": "Dilara (female, natural)",
+    "fa-IR-FaridNeural": "Farid (male, natural)",
+}
+# Persian Azure voices have no speaking styles, so tone is carried by prosody: rate %, pitch %, volume %.
+AZURE_TONE = {
+    "neutral": (0, 0, 0), "excited": (6, 6, 6), "surprised": (3, 9, 4), "amused": (3, 4, 2),
+    "curious": (1, 4, 0), "warm": (-2, 1, -2), "thoughtful": (-6, -3, -4), "serious": (-4, -4, 0),
+}
+
+
+class VoiceSetupError(RuntimeError):
+    pass
+
+
+def azure_ready(settings: dict | None = None) -> bool:
+    s = settings or load_settings()
+    return bool(s.get("azure_key")) and bool(s.get("azure_region"))
+
+
+def azure_say(text: str, vid: str, speed: float = 1.0, tone: str | None = None) -> np.ndarray:
+    s = load_settings()
+    if not azure_ready(s):
+        raise VoiceSetupError("To use Dilara or Farid, add your Azure Speech key and region in Settings.")
+    rate, pitch, volume = AZURE_TONE.get(tone or "neutral", AZURE_TONE["neutral"])
+    rate += round((speed - 1) * 100)
+    ssml = (
+        "<speak version='1.0' xml:lang='fa-IR'>"
+        f"<voice name='{vid}'><prosody rate='{rate:+d}%' pitch='{pitch:+d}%' volume='{volume:+d}%'>"
+        f"{escape(clean_for_speech(text))}</prosody></voice></speak>"
+    )
+    url = f"https://{s['azure_region'].strip().lower()}.tts.speech.microsoft.com/cognitiveservices/v1"
+    headers = {
+        "Ocp-Apim-Subscription-Key": s["azure_key"].strip(),
+        "Content-Type": "application/ssml+xml",
+        "X-Microsoft-OutputFormat": "raw-24khz-16bit-mono-pcm",  # same rate as the rest of Earful
+        "User-Agent": "Earful",
+    }
+    for attempt in range(4):
+        try:
+            r = requests.post(url, data=ssml.encode("utf-8"), headers=headers, timeout=60)
+        except requests.RequestException as exc:
+            if attempt == 3:
+                raise VoiceSetupError(f"Couldn't reach Azure ({exc}). Check your internet connection.") from exc
+            time.sleep(2 * (attempt + 1))
+            continue
+        if r.status_code in (401, 403):
+            raise VoiceSetupError("Azure didn't accept the key. Check the Azure Speech key and region in Settings.")
+        if r.status_code == 429 or r.status_code >= 500:  # busy: wait and try again
+            time.sleep(2 * (attempt + 1))
+            continue
+        if r.status_code >= 400:
+            raise VoiceSetupError(f"Azure said: HTTP {r.status_code} {r.text[:200]}")
+        pcm = np.frombuffer(r.content, dtype="<i2").astype(np.float32) / 32768.0
+        return np.concatenate([pcm, np.zeros(int(0.08 * SAMPLE_RATE), dtype=np.float32)])
+    raise VoiceSetupError("Azure is busy right now. Try again in a minute.")
+
+
 # ---------------------------------------------------------------- shared
 # Which voices fit which episode language (Kokoro voice ids start with a language letter).
 LANGUAGE_VOICES = {
@@ -207,13 +270,17 @@ LANGUAGE_VOICES = {
 def list_voices(language: str | None = None) -> list[dict]:
     """Voices for an episode language. With no language: every Kokoro voice."""
     if language == "Persian":
-        return [{"id": f"piper:{vid}", "label": name, "language": "Persian"} for vid, (_, name) in PIPER_VOICES.items()]
+        online = [{"id": f"azure:{vid}", "label": name, "language": "Persian"} for vid, name in AZURE_VOICES.items()]
+        offline = [{"id": f"piper:{vid}", "label": f"{name} (offline, basic)", "language": "Persian"} for vid, (_, name) in PIPER_VOICES.items()]
+        return online + offline
     voices = kokoro_voices()
     prefixes = LANGUAGE_VOICES.get(language or "")
     return [v for v in voices if v["id"][0] in prefixes] if prefixes else voices
 
 
-def speak(text: str, voice: str, speed: float = 1.0) -> np.ndarray:
+def speak(text: str, voice: str, speed: float = 1.0, tone: str | None = None) -> np.ndarray:
+    if voice.startswith("azure:"):
+        return azure_say(text, voice.split(":", 1)[1], speed, tone)
     if voice.startswith("piper:"):
         return piper_say(text, voice.split(":", 1)[1], speed)
     return kokoro_say(text, voice, speed)
@@ -221,7 +288,9 @@ def speak(text: str, voice: str, speed: float = 1.0) -> np.ndarray:
 
 def ensure_ready(voice_ids, progress=None) -> None:
     """Download whatever voice models these voices need, before recording starts."""
-    if any(not v.startswith("piper:") for v in voice_ids) and not kokoro_ready():
+    if any(v.startswith("azure:") for v in voice_ids) and not azure_ready():
+        raise VoiceSetupError("To use Dilara or Farid, add your Azure Speech key and region in Settings.")
+    if any(not v.startswith(("piper:", "azure:")) for v in voice_ids) and not kokoro_ready():
         download_kokoro(progress)
     for v in voice_ids:
         if v.startswith("piper:") and not piper_ready(v.split(":", 1)[1]):

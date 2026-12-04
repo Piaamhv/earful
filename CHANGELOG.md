@@ -1,5 +1,12 @@
 # Earful changelog
 
+## 0.4.0 (2026-12-04)
+
+**New**
+- **Natural Persian voices** with Microsoft Azure: Dilara (female) and Farid (male). Add an Azure Speech key and region in Settings (the free tier covers about 500,000 characters a month). Each line's tone is carried by Azure prosody (speed, pitch, volume). The offline Piper voices stay as a fallback, now labelled "offline, basic".
+- **Music breaks**: short cuts to music between topics, like a radio show. Under Music, choose what music is used for: Background, Breaks or Both. The AI writer places the breaks (after the opening, between big topics, before the wrap-up) and follows your wishes, e.g. "one music break after the intro" in "Anything else?". Hosts can lead into and come back from a break.
+
+
 ## 0.3.0 (2026-12-04)
 
 **New**

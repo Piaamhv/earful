@@ -13,6 +13,7 @@ STYLES = {
 }
 INTRO_SEC = 4.0
 OUTRO_SEC = 5.0
+BREAK_SEC = {"calm": 5.5, "upbeat": 4.5}  # length of a music break between topics
 
 
 def _hz(midi: float) -> float:
@@ -105,8 +106,10 @@ def _smooth(x: np.ndarray, attack: float, release: float) -> np.ndarray:
     return y
 
 
-def mix(voice: np.ndarray, style: str, sr: int) -> tuple[np.ndarray, float]:
-    """Return (voice with music under it, seconds of intro added before the voice)."""
+def mix(voice: np.ndarray, style: str, sr: int, bed: bool = True, breaks=()) -> tuple[np.ndarray, float]:
+    """Return (voice with music, seconds of intro added before the voice).
+    bed: music quietly under the talking. breaks: (start, end) seconds in the voice track
+    where the voices pause and the music comes up on its own, like a radio show's cut to music."""
     lead, tail = int(INTRO_SEC * sr), int(OUTRO_SEC * sr)
     total = lead + len(voice) + tail
     music = render(total / sr, style, sr)[:total]
@@ -122,7 +125,7 @@ def mix(voice: np.ndarray, style: str, sr: int) -> tuple[np.ndarray, float]:
     vad = np.interp(np.arange(total), np.arange(frames) * hop, active).astype(np.float32)
 
     talk, gap, loud = 10 ** (-21 / 20), 10 ** (-15 / 20), 10 ** (-3 / 20)
-    gain = gap + (talk - gap) * vad
+    gain = gap + (talk - gap) * vad if bed else np.zeros(total, dtype=np.float32)
     # Intro: music up front, then settle under the first words.
     settle = int(1.5 * sr)
     gain[:lead] = loud
@@ -137,6 +140,17 @@ def mix(voice: np.ndarray, style: str, sr: int) -> tuple[np.ndarray, float]:
     gain[-fade_out:] *= np.linspace(1, 0, fade_out)
     fade_in = int(1.0 * sr)
     gain[:fade_in] *= np.linspace(0, 1, fade_in)
+
+    # Music breaks: swell up quickly, hold, then ease back down as the next words begin.
+    for start, end in breaks:
+        a, b = lead + int(start * sr), min(total, lead + int(end * sr))
+        if b - a < sr:
+            continue
+        up, down = int(0.35 * sr), int(1.2 * sr)
+        base_a, base_b = float(gain[a]), float(gain[min(b, total - 1)])
+        gain[a : a + up] = np.linspace(base_a, loud, up)
+        gain[a + up : b - down] = loud
+        gain[b - down : b] = np.linspace(loud, base_b, down)
 
     out = speech + music * gain
     peak = float(np.max(np.abs(out))) or 1.0

@@ -3,7 +3,7 @@ const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
 const $ = (id) => document.getElementById(id);
 const state = {
   settings: {}, providers: {}, styles: [], voices: [], projects: [], episodes: [], jobs: {},
-  styleId: "educational", hostCount: 2, files: [], music: "off", episode: null, projectId: null, editing: false,
+  styleId: "educational", hostCount: 2, files: [], music: "off", musicUse: "both", episode: null, projectId: null, editing: false,
 };
 
 const DEFAULT_HOSTS = [
@@ -63,6 +63,7 @@ function restoreForm() {
   if (last.minutes) $("minutes").value = last.minutes;
   if (last.speed) $("speed").value = last.speed;
   if (last.language) $("language").value = last.language;
+  setMusicUse(last.music_use || "both");
   setMusic(last.music || "off");
   syncSliders();
   document.querySelectorAll("#host-count button").forEach((b) => b.classList.toggle("on", +b.dataset.n === state.hostCount));
@@ -77,8 +78,25 @@ $("minutes").oninput = $("speed").oninput = syncSliders;
 function setMusic(m) {
   state.music = m;
   document.querySelectorAll("#music button").forEach((b) => b.classList.toggle("on", b.dataset.m === m));
+  $("music-use-row").classList.toggle("hidden", m === "off");
+  musicNote();
+}
+function setMusicUse(u) {
+  state.musicUse = u;
+  document.querySelectorAll("#music-use button").forEach((b) => b.classList.toggle("on", b.dataset.u === u));
+  musicNote();
+}
+function musicNote() {
+  const notes = {
+    background: "Music plays quietly under the talking, with an intro and outro.",
+    breaks: "Short music breaks between topics, like a radio show. Ask for specific breaks in “Anything else?”.",
+    both: "Quiet music under the talking, plus music breaks between topics.",
+  };
+  $("music-note").textContent = state.music === "off" ? "" : notes[state.musicUse];
+  $("music-note").classList.toggle("hidden", state.music === "off");
 }
 document.querySelectorAll("#music button").forEach((b) => (b.onclick = () => setMusic(b.dataset.m)));
+document.querySelectorAll("#music-use button").forEach((b) => (b.onclick = () => setMusicUse(b.dataset.u)));
 
 // ------------------------------------------------------------ views
 function showView(name) {
@@ -140,12 +158,20 @@ async function loadVoices() {
   // Default picks: a female and a male voice where we can tell, otherwise the first two.
   const female = ids.find((id) => id[1] === "f") || ids[0];
   const male = ids.find((id) => id[1] === "m") || ids[1] || ids[0];
-  const persian = language === "Persian" ? [ids[0], ids[1] || ids[0]] : null;
+  // Persian: the natural Azure voices when a key is set, otherwise the offline ones.
+  const pool = state.settings.has_azure_key ? ids.filter((id) => id.startsWith("azure:")) : ids.filter((id) => id.startsWith("piper:"));
+  const persian = language === "Persian" ? [pool[0], pool[1] || pool[0]] : null;
   state.hosts.forEach((h, i) => {
     if (!ids.includes(h.voice)) h.voice = persian ? persian[i % 2] : (i === 0 ? female : male) || "";
   });
 }
-$("language").onchange = async () => { await loadVoices(); renderHosts(); };
+$("language").onchange = async () => {
+  await loadVoices();
+  renderHosts();
+  if ($("language").value === "Persian" && !state.settings.has_azure_key) {
+    toast("For natural Persian voices (Dilara, Farid), add your Azure key in Settings. Until then, the offline voices are used.", 8000, { label: "Settings", run: openSettings });
+  }
+};
 
 function setHostCount(n) {
   state.hostCount = n;
@@ -175,6 +201,10 @@ let previewAudio;
 async function previewVoice(host, btn) {
   btn.classList.add("loading");
   if (host.voice.startsWith("piper:")) toast("Getting this Persian voice ready (the first time downloads it, about 60 MB)…", 6000);
+  if (host.voice.startsWith("azure:") && !state.settings.has_azure_key) {
+    btn.classList.remove("loading");
+    return toast("Dilara and Farid need your Azure key. Add it in Settings.", 7000, { label: "Settings", run: openSettings });
+  }
   try {
     const blob = await api("/api/preview-voice", { method: "POST", json: { voice: host.voice, name: host.name, speed: +$("speed").value } });
     previewAudio?.pause();
@@ -221,6 +251,7 @@ $("create").onclick = async () => {
     speed: +$("speed").value,
     language: $("language").value,
     music: state.music,
+    music_use: state.musicUse,
     project_id: $("project-select").value || null,
     urls: $("urls").value.split("\n"),
     notes: $("notes").value.trim(),
@@ -230,7 +261,7 @@ $("create").onclick = async () => {
     return toast("Tell Earful what the episode should be about.");
   }
   // Remember the form for next time.
-  api("/api/settings", { method: "POST", json: { last: { styleId: state.styleId, hostCount: state.hostCount, hosts: state.hosts, minutes: req.minutes, speed: req.speed, language: req.language, music: state.music } } });
+  api("/api/settings", { method: "POST", json: { last: { styleId: state.styleId, hostCount: state.hostCount, hosts: state.hosts, minutes: req.minutes, speed: req.speed, language: req.language, music: state.music, music_use: state.musicUse } } });
 
   const form = new FormData();
   form.append("request", JSON.stringify(req));
@@ -739,6 +770,10 @@ function openSettings() {
   $("s-temp-out").textContent = (+s.temperature).toFixed(1);
   $("s-folder").value = s.episodes_dir;
   $("s-test-out").textContent = "Your key stays on this Mac.";
+  $("s-az-region").value = s.azure_region || "";
+  $("s-az-key").value = "";
+  $("s-az-key").placeholder = s.has_azure_key ? "Saved ✓ (type to replace)" : "paste Key 1";
+  $("s-az-out").textContent = "Used only for Persian voices Dilara and Farid.";
   $("settings").classList.remove("hidden");
 }
 
@@ -762,14 +797,24 @@ async function saveSettings() {
     base_url: $("s-base").value.trim(),
     temperature: +$("s-temp").value,
     episodes_dir: $("s-folder").value.trim(),
+    azure_region: $("s-az-region").value.trim(),
   };
   if ($("s-key").value.trim()) payload.api_key = $("s-key").value.trim();
+  if ($("s-az-key").value.trim()) payload.azure_key = $("s-az-key").value.trim();
+  const hadAzure = state.settings.has_azure_key;
   const folderChanged = payload.episodes_dir !== state.settings.episodes_dir;
   const r = await api("/api/settings", { method: "POST", json: payload });
   state.settings = r.settings;
   $("s-key").value = "";
+  $("s-az-key").value = "";
+  $("s-az-key").placeholder = state.settings.has_azure_key ? "Saved ✓ (type to replace)" : "paste Key 1";
   fillProvider(false);
   if (folderChanged) refreshLibrary();
+  if (!hadAzure && state.settings.has_azure_key && $("language").value === "Persian") {
+    state.hosts.forEach((h) => { if (h.voice.startsWith("piper:")) h.voice = ""; });
+    await loadVoices();
+    renderHosts();
+  }
   const p = state.providers[state.settings.provider];
   $("create-hint").textContent = p.needs_key && !state.settings.has_key?.[state.settings.provider] ? "First, add your AI provider and key in Settings." : "";
 }
@@ -784,6 +829,13 @@ $("s-test").onclick = async () => {
   await saveSettings();
   const r = await api("/api/test-llm", { method: "POST" });
   $("s-test-out").textContent = r.ok ? `✓ Connected: “${r.reply.slice(0, 40)}”` : `✕ ${r.error.slice(0, 120)}`;
+};
+
+$("s-az-test").onclick = async () => {
+  $("s-az-out").textContent = "Testing…";
+  await saveSettings();
+  const r = await api("/api/test-azure", { method: "POST" });
+  $("s-az-out").textContent = r.ok ? "✓ Azure works. Dilara and Farid are ready." : `✕ ${r.error.slice(0, 140)}`;
 };
 
 boot().catch((e) => toast(e.message, 8000));

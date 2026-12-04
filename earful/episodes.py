@@ -73,13 +73,20 @@ def render_audio(script: dict, req: dict, folder: Path, progress) -> Path:
     lines = script["lines"]
     wav_path = folder / "episode.wav"
     times = []  # when each line starts, so the transcript can follow along
+    style = req.get("music") or "off"
+    use = req.get("music_use") or "both"  # "background", "breaks" or "both"
+    breaks_on = style in music.STYLES and use in ("breaks", "both")
+    if breaks_on and not any(l.get("break_before") for l in lines):
+        # The writer placed no breaks: put one at each change of topic.
+        for prev, line in zip(lines, lines[1:]):
+            if line.get("section") is not None and line.get("section") != prev.get("section"):
+                line["break_before"] = True
     try:
-        _record(lines, hosts, speed, wav_path, times, progress)
-        style = req.get("music") or "off"
+        windows = _record(lines, hosts, speed, wav_path, times, progress, music.BREAK_SEC.get(style, 5.0) if breaks_on else 0)
         if style in music.STYLES:
-            progress(0.97, "Adding background music…")
+            progress(0.97, "Adding the music…")
             voice, sr = sf.read(wav_path, dtype="float32")
-            mixed, offset = music.mix(voice, style, sr)
+            mixed, offset = music.mix(voice, style, sr, bed=use in ("background", "both"), breaks=windows)
             sf.write(wav_path, mixed, sr, subtype="PCM_16")
             times = [round(t + offset, 2) for t in times]
     except BaseException:
@@ -103,17 +110,28 @@ def _pause_before(line: dict, prev: dict | None) -> float:
     return max(0.12, pause)
 
 
-def _record(lines, hosts, speed, wav_path, times, progress) -> None:
-    pos, prev = 0, None
+def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0) -> list[tuple[float, float]]:
+    """Record every line into one WAV. Returns the music-break windows (start, end) in seconds."""
+    pos, prev, windows = 0, None, []
     with sf.SoundFile(wav_path, "w", samplerate=voices.SAMPLE_RATE, channels=1, subtype="PCM_16") as out:
         for i, line in enumerate(lines):
-            gap = np.zeros(int(_pause_before(line, prev) * voices.SAMPLE_RATE), dtype=np.float32)
+            if break_sec and prev is not None and line.get("break_before"):
+                start = pos / voices.SAMPLE_RATE + 0.3
+                gap = np.zeros(int((break_sec + 0.6) * voices.SAMPLE_RATE), dtype=np.float32)
+                windows.append((round(start, 2), round(start + break_sec, 2)))
+            else:
+                gap = np.zeros(int(_pause_before(line, prev) * voices.SAMPLE_RATE), dtype=np.float32)
             out.write(gap)
             pos += len(gap)
             times.append(round(pos / voices.SAMPLE_RATE, 2))
             progress(0.47 + 0.5 * i / len(lines), f"Recording line {i + 1} of {len(lines)} ({hosts[line['speaker']]['name']})…")
-            pace, loud, _ = TONE_DELIVERY.get(line.get("tone", "neutral"), TONE_DELIVERY["neutral"])
-            samples = voices.speak(line["text"], hosts[line["speaker"]]["voice"], speed * pace)
+            tone = line.get("tone", "neutral")
+            pace, loud, _ = TONE_DELIVERY.get(tone, TONE_DELIVERY["neutral"])
+            voice_id = hosts[line["speaker"]]["voice"]
+            if voice_id.startswith("azure:"):  # Azure carries the tone itself (rate, pitch, volume)
+                samples = voices.speak(line["text"], voice_id, speed, tone)
+            else:
+                samples = voices.speak(line["text"], voice_id, speed * pace)
             peak = float(np.max(np.abs(samples))) if samples.size else 0
             if peak > 0:
                 samples = samples * (loud / peak)  # even loudness, with a little life per tone
@@ -121,6 +139,7 @@ def _record(lines, hosts, speed, wav_path, times, progress) -> None:
             pos += len(samples)
             prev = line
         out.write(np.zeros(int(0.5 * voices.SAMPLE_RATE), dtype=np.float32))
+    return windows
 
 
 def transcript_md(script: dict, req: dict) -> str:
@@ -141,6 +160,7 @@ def save_episode(folder: Path, script: dict, req: dict, audio: Path | None, seco
         "minutes_target": req["minutes"],
         "language": req.get("language", "English"),
         "music": req.get("music") or "off",
+        "music_use": req.get("music_use") or "both",
         "project": req.get("project_id") or None,
         "audio": audio.name if audio else None,
         "duration_sec": round(seconds),

@@ -35,8 +35,9 @@ def index():
 
 def public_settings(s: dict) -> dict:
     keys = s.get("api_keys") or {}
-    out = {k: v for k, v in s.items() if k != "api_keys"}
+    out = {k: v for k, v in s.items() if k not in ("api_keys", "azure_key")}  # secrets never go to the page
     out["has_key"] = {p: bool(k) for p, k in keys.items()}
+    out["has_azure_key"] = bool(s.get("azure_key"))
     return out
 
 
@@ -56,9 +57,11 @@ def bootstrap():
 def update_settings():
     s = load_settings()
     data = request.get_json(force=True)
-    for field in ("provider", "base_url", "model", "temperature", "episodes_dir", "custom_styles", "last", "playback_rate"):
+    for field in ("provider", "base_url", "model", "temperature", "episodes_dir", "custom_styles", "last", "playback_rate", "azure_region"):
         if field in data:
             s[field] = data[field]
+    if data.get("azure_key") is not None:  # only sent when you type a new one
+        s["azure_key"] = data["azure_key"].strip()
     if data.get("api_key") is not None:  # only sent when you type a new one
         s.setdefault("api_keys", {})[s["provider"]] = data["api_key"].strip()
     save_settings(s)
@@ -74,6 +77,15 @@ def test_llm():
         return jsonify(ok=False, error=str(exc))
 
 
+@app.post("/api/test-azure")
+def test_azure():
+    try:
+        samples = voices.azure_say("سلام! صدای من را می‌شنوید؟", "fa-IR-DilaraNeural")
+        return jsonify(ok=True, seconds=round(len(samples) / voices.SAMPLE_RATE, 1))
+    except Exception as exc:
+        return jsonify(ok=False, error=str(exc))
+
+
 @app.get("/api/voices")
 def list_voices():
     return jsonify(voices=voices.list_voices(request.args.get("language")))
@@ -83,7 +95,7 @@ def list_voices():
 def preview_voice():
     data = request.get_json(force=True)
     name = data.get("name") or "your host"
-    persian = str(data.get("voice", "")).startswith("piper:")
+    persian = str(data.get("voice", "")).startswith(("piper:", "azure:"))
     text = data.get("text") or (f"سلام، من {name} هستم. به ارفول خوش آمدید!" if persian else f"Hi, I'm {name}. Welcome to Earful!")
     try:
         import io
@@ -138,7 +150,8 @@ def revoice(episode_id):
     req = {"topic": old.get("topic", ""), "title": old.get("title"), "style_name": old.get("style", ""),
            "minutes": old.get("minutes_target", 10), "hosts": data.get("hosts") or old["hosts"], "lines": data["lines"],
            "speed": data.get("speed", 1.0), "language": old.get("language", "English"),
-           "music": data.get("music", old.get("music", "off")), "project_id": old.get("project")}
+           "music": data.get("music", old.get("music", "off")), "music_use": old.get("music_use", "both"),
+           "project_id": old.get("project")}
     return jsonify(job=episodes.start_job(req, "", revoice_of=episode_id))
 
 

@@ -8,7 +8,7 @@
 
 1. **You** type a topic, and can add PDFs, links or notes.
 2. **An AI writer** (your choice: OpenAI, Claude, Gemini, OpenRouter, or Ollama on your Mac) plans the episode, then writes it section by section.
-3. **Local voices** read the script: Kokoro (natural voices in 9 languages) and Piper for Persian. This step happens 100% on your Mac.
+3. **Voices** read the script: Kokoro (natural voices in 9 languages, on your Mac). For Persian: natural Microsoft Azure voices (Dilara, Farid) with your own key, or basic offline Piper voices.
 4. **You get** an MP3/M4A and a transcript in `~/Music/Earful`.
 
 ## Install (about 3 minutes)
@@ -27,7 +27,7 @@ After that, open Earful from Launchpad or Spotlight like any app. You can delete
 | Save your own style | "Save as my own style…" |
 | Solo or two hosts, names, voices matched to the language, preview with ▶ | Hosts |
 | Length 3–40 min, speaking speed, 9 languages including Persian (Farsi) | Episode |
-| Background music (Off / Calm / Upbeat), generated on your Mac, quieter while people talk | Episode |
+| Music (Off / Calm / Upbeat), generated on your Mac: quietly under the talking, as radio-style breaks between topics, or both | Episode |
 | Projects: group episodes, with shared instructions and knowledge files, like Claude projects | Sidebar → Projects |
 | Keep listening while new episodes are made; they queue up in the sidebar | Sidebar |
 | Feed it PDFs, web links, notes | Material |
@@ -53,6 +53,7 @@ Now nothing leaves your Mac. With 32 GB of RAM or more, try a bigger model like 
 
 - **Privacy:** your API key is saved in `~/Library/Application Support/Earful/settings.json`, readable only by your user account. Your material is sent only to the AI provider you picked.
 - **Logs:** `~/Library/Logs/Earful.log`
-- **Persian voices** come from the [Piper voices collection](https://huggingface.co/rhasspy/piper-voices). Each one downloads (about 60 MB) the first time you use it. Check each voice's model card for its licence before sharing episodes commercially.
+- **Natural Persian voices** need a free or paid Microsoft Azure "Speech" resource: paste its Key 1 and Region in Settings → Natural Persian voices. Only the lines being spoken are sent to Azure.
+- **Offline Persian voices** come from the [Piper voices collection](https://huggingface.co/rhasspy/piper-voices). Each one downloads (about 60 MB) the first time you use it. Check each voice's model card for its licence before sharing episodes commercially.
 - **Run from Terminal:** `cd ~/Library/Application\ Support/Earful/app && .venv/bin/python -m earful` (add `--browser` to open it in a browser tab).
 - **Uninstall:** delete `~/Applications/Earful.app` and `~/Library/Application Support/Earful`.
