@@ -1,0 +1,48 @@
+# 🎧 Earful
+
+**Turn any topic or document into a podcast, voiced right on your Mac.**
+
+> "Give me an earful about quantum computing." → a friendly two-host episode, ready to play.
+
+## How it works
+
+1. **You** type a topic, and can add PDFs, links or notes.
+2. **An AI writer** (your choice: OpenAI, Claude, Gemini, OpenRouter, or Ollama on your Mac) plans the episode, then writes it section by section.
+3. **Local voices** (Kokoro, or the macOS voices) read the script. This step happens 100% on your Mac.
+4. **You get** an MP3/M4A and a transcript in `~/Music/Earful`.
+
+## Install (about 3 minutes)
+
+1. Unzip this folder.
+2. Open **Terminal**, type `bash ` (with a space), drag `install.sh` into the window, and press Enter.
+3. Earful opens. Click **Settings**, pick your AI provider, and paste your API key.
+
+After that, open Earful from Launchpad or Spotlight like any app. You can delete the unzipped folder.
+
+## What you can do
+
+| Feature | Where |
+|---|---|
+| 7 built-in styles (Educational, ELI12, Deep dive, Storytelling, Interview, Briefing, Lecture) | Style chips |
+| Save your own style | "Save as my own style…" |
+| Solo or two hosts, names, 54 voices in 9 languages, preview with ▶ | Hosts |
+| Length 3–40 min, speaking speed, language | Episode |
+| Feed it PDFs, web links, notes | Material |
+| Edit any line of the script and re-record (no AI cost) | Episode → Edit Script |
+| Play episodes inside the app: play/pause, −15s / +30s, seek, speed 0.8×–2× | Player bar at the bottom |
+| Transcript follows along; click any line to jump there | Episode page |
+| Resumes where you stopped; Space bar plays/pauses | Anywhere |
+
+## Go fully offline (later)
+
+1. Install [Ollama](https://ollama.com), then run `ollama pull llama3.1:8b` in Terminal.
+2. In Earful's Settings, pick **Ollama (local)**.
+
+Now nothing leaves your Mac. With 32 GB of RAM or more, try a bigger model like `qwen3:32b` for better scripts.
+
+## Good to know
+
+- **Privacy:** your API key is saved in `~/Library/Application Support/Earful/settings.json`, readable only by your user account. Your material is sent only to the AI provider you picked.
+- **Logs:** `~/Library/Logs/Earful.log`
+- **Run from Terminal:** `cd ~/Library/Application\ Support/Earful/app && .venv/bin/python -m earful` (add `--browser` to open it in a browser tab).
+- **Uninstall:** delete `~/Applications/Earful.app` and `~/Library/Application Support/Earful`.

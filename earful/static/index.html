@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Earful</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>Earful</div>
+    <button class="nav-item active" id="nav-new"><span class="plus">+</span> New Episode</button>
+    <div class="nav-label">Library</div>
+    <nav id="library" class="library"></nav>
+    <button class="nav-item settings-btn" id="nav-settings">Settings</button>
+  </aside>
+
+  <main class="main">
+    <!-- New episode -->
+    <section id="view-new" class="view">
+      <header class="hero">
+        <h1>What should we talk about?</h1>
+        <p class="sub">Describe a topic, add material if you like, and Earful turns it into a podcast.</p>
+      </header>
+
+      <textarea id="topic" class="topic" rows="3" placeholder="Explain quantum computing to me: what it is, how it works, and why it matters."></textarea>
+
+      <div class="group">
+        <div class="group-title">Style</div>
+        <div class="card">
+          <div id="styles" class="chips"></div>
+          <div class="row">
+            <textarea id="extra" rows="2" placeholder="Anything else? e.g. “use cooking analogies”, “I'm a software developer”, “no maths”"></textarea>
+          </div>
+          <div class="row end"><button class="link" id="save-style">Save as my own style…</button></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Hosts</div>
+        <div class="card">
+          <div class="row between">
+            <span>Format</span>
+            <div class="segmented" id="host-count">
+              <button data-n="1">Solo</button><button data-n="2" class="on">Two hosts</button>
+            </div>
+          </div>
+          <div id="hosts"></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Episode</div>
+        <div class="card">
+          <div class="row between"><span>Length</span><span class="slider-wrap"><input type="range" id="minutes" min="3" max="40" step="1" value="10"><output id="minutes-out">10 min</output></span></div>
+          <div class="row between"><span>Speaking speed</span><span class="slider-wrap"><input type="range" id="speed" min="0.8" max="1.3" step="0.05" value="1"><output id="speed-out">1.0×</output></span></div>
+          <div class="row between"><span>Language</span>
+            <select id="language">
+              <option>English</option><option>Spanish</option><option>French</option><option>Italian</option>
+              <option>Portuguese</option><option>Hindi</option><option>Japanese</option><option>Chinese</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Material <span class="muted">optional</span></div>
+        <div class="card">
+          <label class="drop" id="drop">
+            <input type="file" id="files" multiple accept=".pdf,.txt,.md,.markdown,.html,.htm,.csv,.json">
+            <span id="drop-text">Drop PDFs or text files here, or click to choose</span>
+          </label>
+          <div id="file-list" class="file-list"></div>
+          <div class="row"><textarea id="urls" rows="1" placeholder="Web page links, one per line"></textarea></div>
+          <div class="row"><textarea id="notes" rows="2" placeholder="Or paste notes, an article, a transcript…"></textarea></div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="primary" id="create">Create Episode</button>
+        <p class="hint" id="create-hint"></p>
+      </div>
+    </section>
+
+    <!-- Episode -->
+    <section id="view-episode" class="view hidden">
+      <header class="ep-header">
+        <div class="cover" id="ep-cover"></div>
+        <div>
+          <div class="eyebrow" id="ep-meta"></div>
+          <h1 id="ep-title"></h1>
+          <p class="sub" id="ep-summary"></p>
+          <div class="ep-actions">
+            <button class="primary small play-btn" id="ep-play"><span class="ic"></span><span class="lbl">Play</span></button>
+            <button class="secondary" id="ep-reveal">Show in Finder</button>
+            <button class="secondary" id="ep-edit">Edit Script</button>
+            <button class="secondary danger" id="ep-delete">Delete</button>
+          </div>
+        </div>
+      </header>
+      <p class="no-audio hidden" id="ep-noaudio">This episode has no audio yet. Use “Edit Script” → “Re-record” to make it.</p>
+      <div class="edit-bar hidden" id="edit-bar">
+        <span>Edit any line, then re-record. No AI call needed.</span>
+        <span><button class="link" id="edit-cancel">Cancel</button> <button class="primary small" id="edit-save">Re-record</button></span>
+      </div>
+      <div class="transcript" id="ep-transcript"></div>
+    </section>
+
+    <!-- Now playing -->
+    <footer class="player hidden" id="player">
+      <audio id="audio" preload="metadata"></audio>
+      <button class="pl-info" id="pl-info" title="Open this episode">
+        <span class="pl-cover" id="pl-cover"></span>
+        <span class="pl-text"><span class="pl-title" id="pl-title"></span><span class="pl-sub" id="pl-sub"></span></span>
+      </button>
+      <div class="pl-center">
+        <div class="pl-buttons">
+          <button class="pl-skip" id="pl-back" title="Back 15 seconds"></button>
+          <button class="pl-toggle" id="pl-toggle" title="Play / Pause (Space)"></button>
+          <button class="pl-skip" id="pl-fwd" title="Forward 30 seconds"></button>
+        </div>
+        <div class="pl-seek">
+          <span id="pl-cur">0:00</span>
+          <input type="range" id="pl-range" min="0" max="1000" value="0" step="1">
+          <span id="pl-left">-0:00</span>
+        </div>
+      </div>
+      <div class="pl-right"><button class="pl-speed" id="pl-speed" title="Playback speed">1×</button></div>
+    </footer>
+  </main>
+</div>
+
+<!-- Progress -->
+<div class="overlay hidden" id="progress">
+  <div class="sheet small-sheet">
+    <div class="pulse" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+    <h2 id="progress-title">Creating your episode</h2>
+    <p class="sub" id="progress-msg">Starting…</p>
+    <div class="bar"><div id="progress-bar"></div></div>
+    <button class="link" id="progress-cancel">Cancel</button>
+  </div>
+</div>
+
+<!-- Settings -->
+<div class="overlay hidden" id="settings">
+  <div class="sheet">
+    <div class="sheet-head"><h2>Settings</h2><button class="link" id="settings-done">Done</button></div>
+
+    <div class="group">
+      <div class="group-title">AI writer</div>
+      <div class="card">
+        <div class="row between"><span>Provider</span><select id="s-provider"></select></div>
+        <div class="row between"><span>Model</span><input id="s-model" placeholder="model name"></div>
+        <div class="row between"><span>API key</span><input id="s-key" type="password" placeholder="paste your key"></div>
+        <div class="row between"><span>Address</span><input id="s-base" placeholder="https://…/v1"></div>
+        <div class="row between"><span>Creativity</span><span class="slider-wrap"><input type="range" id="s-temp" min="0" max="1.2" step="0.1"><output id="s-temp-out"></output></span></div>
+        <div class="row between"><span class="muted" id="s-test-out">Your key stays on this Mac.</span><button class="secondary" id="s-test">Test</button></div>
+      </div>
+      <p class="footnote">For a fully offline setup, install Ollama, run <code>ollama pull llama3.1:8b</code>, and pick “Ollama (local)”.</p>
+    </div>
+
+    <div class="group">
+      <div class="group-title">Voices <span class="muted">always on this Mac</span></div>
+      <div class="card">
+        <div class="row between"><span>Voice engine</span>
+          <div class="segmented" id="s-engine"><button data-v="kokoro">Kokoro (natural)</button><button data-v="macos">macOS voices</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="group">
+      <div class="group-title">Storage</div>
+      <div class="card">
+        <div class="row between"><span>Episodes folder</span><input id="s-folder"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
