@@ -11,8 +11,13 @@
   <aside class="sidebar">
     <div class="brand"><span class="logo" aria-hidden="true"></span>Earful</div>
     <button class="nav-item active" id="nav-new"><span class="plus">+</span> New Episode</button>
-    <div class="nav-label">Library</div>
-    <nav id="library" class="library"></nav>
+    <div id="jobs" class="jobs"></div>
+    <div class="side-scroll">
+      <div class="nav-label row-label">Projects <button class="mini-add" id="new-project" title="New project">+</button></div>
+      <nav id="projects" class="projects"></nav>
+      <div class="nav-label">Library</div>
+      <nav id="library" class="library"></nav>
+    </div>
     <button class="nav-item settings-btn" id="nav-settings">Settings</button>
   </aside>
 
@@ -53,13 +58,18 @@
       <div class="group">
         <div class="group-title">Episode</div>
         <div class="card">
+          <div class="row between"><span>Project</span><select id="project-select"></select></div>
           <div class="row between"><span>Length</span><span class="slider-wrap"><input type="range" id="minutes" min="3" max="40" step="1" value="10"><output id="minutes-out">10 min</output></span></div>
           <div class="row between"><span>Speaking speed</span><span class="slider-wrap"><input type="range" id="speed" min="0.8" max="1.3" step="0.05" value="1"><output id="speed-out">1.0×</output></span></div>
           <div class="row between"><span>Language</span>
             <select id="language">
               <option>English</option><option>Spanish</option><option>French</option><option>Italian</option>
               <option>Portuguese</option><option>Hindi</option><option>Japanese</option><option>Chinese</option>
+              <option value="Persian">Persian (Farsi)</option>
             </select>
+          </div>
+          <div class="row between"><span>Background music</span>
+            <div class="segmented" id="music"><button data-m="off" class="on">Off</button><button data-m="calm">Calm</button><button data-m="upbeat">Upbeat</button></div>
           </div>
         </div>
       </div>
@@ -89,14 +99,15 @@
         <div class="cover" id="ep-cover"></div>
         <div>
           <div class="eyebrow" id="ep-meta"></div>
-          <h1 id="ep-title"></h1>
-          <p class="sub" id="ep-summary"></p>
+          <h1 id="ep-title" dir="auto"></h1>
+          <p class="sub" id="ep-summary" dir="auto"></p>
           <div class="ep-actions">
             <button class="primary small play-btn" id="ep-play"><span class="ic"></span><span class="lbl">Play</span></button>
             <button class="secondary" id="ep-reveal">Show in Finder</button>
             <button class="secondary" id="ep-edit">Edit Script</button>
             <button class="secondary danger" id="ep-delete">Delete</button>
           </div>
+          <label class="ep-project"><span>Project</span><select id="ep-project"></select></label>
         </div>
       </header>
       <p class="no-audio hidden" id="ep-noaudio">This episode has no audio yet. Use “Edit Script” → “Re-record” to make it.</p>
@@ -105,6 +116,45 @@
         <span><button class="link" id="edit-cancel">Cancel</button> <button class="primary small" id="edit-save">Re-record</button></span>
       </div>
       <div class="transcript" id="ep-transcript"></div>
+    </section>
+
+    <!-- Project -->
+    <section id="view-project" class="view hidden">
+      <header class="pj-header">
+        <div class="pj-icon" aria-hidden="true"></div>
+        <div class="pj-titles">
+          <input id="pj-name" class="pj-name" dir="auto" placeholder="Project name">
+          <input id="pj-desc" class="pj-desc" dir="auto" placeholder="What is this project about?">
+        </div>
+      </header>
+      <div class="pj-actions">
+        <button class="primary small" id="pj-new-episode">+ New episode in this project</button>
+        <button class="secondary danger" id="pj-delete">Delete project</button>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Instructions <span class="muted">used for every episode in this project</span></div>
+        <div class="card"><div class="row">
+          <textarea id="pj-instructions" dir="auto" rows="4" placeholder="e.g. “Our listeners are product managers. Keep it practical, use real company examples, and end each episode with one exercise.”"></textarea>
+        </div></div>
+        <p class="footnote" id="pj-saved"></p>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Knowledge <span class="muted">files every episode can draw on</span></div>
+        <div class="card">
+          <label class="drop" id="pj-drop">
+            <input type="file" id="pj-files" multiple accept=".pdf,.txt,.md,.markdown,.html,.htm,.csv,.json">
+            <span>Drop PDFs or text files here, or click to choose</span>
+          </label>
+          <div id="pj-knowledge" class="knowledge"></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Episodes</div>
+        <div id="pj-episodes" class="ep-list"></div>
+      </div>
     </section>
 
     <!-- Now playing -->
@@ -131,14 +181,16 @@
   </main>
 </div>
 
-<!-- Progress -->
-<div class="overlay hidden" id="progress">
-  <div class="sheet small-sheet">
-    <div class="pulse" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
-    <h2 id="progress-title">Creating your episode</h2>
-    <p class="sub" id="progress-msg">Starting…</p>
-    <div class="bar"><div id="progress-bar"></div></div>
-    <button class="link" id="progress-cancel">Cancel</button>
+<!-- New project -->
+<div class="overlay hidden" id="project-sheet">
+  <div class="sheet small-sheet left">
+    <h2>New project</h2>
+    <p class="sub">Group related episodes, and give them shared instructions and files.</p>
+    <div class="card form-card">
+      <div class="row"><input id="np-name" dir="auto" placeholder="Name, e.g. “Product management”"></div>
+      <div class="row"><input id="np-desc" dir="auto" placeholder="Description (optional)"></div>
+    </div>
+    <div class="sheet-buttons"><button class="link" id="np-cancel">Cancel</button><button class="primary small" id="np-create">Create project</button></div>
   </div>
 </div>
 
@@ -158,15 +210,6 @@
         <div class="row between"><span class="muted" id="s-test-out">Your key stays on this Mac.</span><button class="secondary" id="s-test">Test</button></div>
       </div>
       <p class="footnote">For a fully offline setup, install Ollama, run <code>ollama pull llama3.1:8b</code>, and pick “Ollama (local)”.</p>
-    </div>
-
-    <div class="group">
-      <div class="group-title">Voices <span class="muted">always on this Mac</span></div>
-      <div class="card">
-        <div class="row between"><span>Voice engine</span>
-          <div class="segmented" id="s-engine"><button data-v="kokoro">Kokoro (natural)</button><button data-v="macos">macOS voices</button></div>
-        </div>
-      </div>
     </div>
 
     <div class="group">

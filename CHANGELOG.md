@@ -1,5 +1,19 @@
 # Earful changelog
 
+## 0.3.0 (2026-12-04)
+
+**New**
+- **Persian (Farsi)**: the writer produces natural spoken Persian, voiced by local Piper voices (Amir, Gyro, Ganji, Ganji literary, Reza & Ibrahim, Magnolia). Persian transcripts read right to left.
+- **Voices match the language**: picking a language shows only voices for it (e.g. Spanish voices for Spanish).
+- **Projects**, like Claude projects: group related episodes; each project has instructions applied to every episode in it and knowledge files (PDFs, notes) every episode can draw on. Move episodes between projects from the episode page.
+- **Background music**: Off / Calm / Upbeat. Generated on the Mac (no music files or licences), with a short intro, quieter while people talk, and an outro.
+- **Keep listening while creating**: episodes are made in the background, shown as progress cards in the sidebar with Cancel. Several requests queue up and run one after another. When one finishes you get a notice with an "Open" button; playback is never interrupted.
+- **More expressive delivery**: every line gets a tone (excited, curious, amused, surprised, warm, thoughtful, serious) that adjusts speed, loudness and the pause before it; quick reactions come in fast and topics get a breath between them. The writer is told to write reactions and punctuation the voices can act on.
+
+**Removed**
+- macOS built-in voices (they sounded robotic next to Kokoro).
+
+
 ## 0.2.0 (2026-12-04)
 
 **Play episodes inside the app**

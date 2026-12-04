@@ -6,6 +6,7 @@ from typing import Callable
 from .llm import LLM
 
 WORDS_PER_MINUTE = 150  # natural speaking pace
+TONES = {"neutral", "excited", "curious", "amused", "surprised", "warm", "thoughtful", "serious"}
 
 
 def _show_brief(req: dict) -> str:
@@ -18,7 +19,15 @@ def _show_brief(req: dict) -> str:
             "They talk naturally, by name now and then, building on each other."
         )
     language = req.get("language") or "English"
+    if language == "Persian":
+        language = ("Persian (Farsi), in natural, warm, modern spoken Persian, the way people really talk on "
+                    "a good Persian podcast (conversational but clear, not stiff written Persian). Use Persian "
+                    "script only; write numbers as Persian words")
+    project = ""
+    if req.get("project_instructions"):
+        project = f"PROJECT INSTRUCTIONS (apply to every episode in this project):\n{req['project_instructions']}\n\n"
     return (
+        f"{project}"
         f"SHOW STYLE:\n{req['style_instructions']}\n\n"
         f"EXTRA WISHES FROM THE LISTENER:\n{req.get('extra') or '(none)'}\n\n"
         f"CAST: {cast}\n"
@@ -31,8 +40,11 @@ SPOKEN_RULES = """Write for the EAR, not the page:
 - Plain spoken sentences. No markdown, no bullet points, no emojis, no stage directions, no sound effects.
 - Spell out symbols and numbers the way a person says them (e.g. "two to the power of ten", "about 40 percent").
 - Avoid hard-to-pronounce strings (URLs, code, long formulas); describe them instead.
-- Natural conversational touches are good ("Right.", "Wait, so...", "Exactly!") but keep them short and sparing.
-- Each turn is 1 to 5 sentences; vary the rhythm.
+- Sound like real people having a good time: genuine reactions ("Oh wow!", "Hmm...", "Wait, really?", "Ha! Exactly."),
+  quick back-and-forth, the occasional short interruption or "Right, right." Keep them natural, not every line.
+- The voices act on punctuation, so use it to direct the delivery: "!" for energy and surprise, "?" for real questions,
+  "..." for a thoughtful pause or trailing off, commas for breathing room, an em dash for a sudden turn.
+- Vary the rhythm: mix very short turns (one to five words) with longer explanations of up to five sentences.
 - Be accurate. If the source material is given, stay faithful to it; don't invent facts, numbers or quotes."""
 
 
@@ -86,7 +98,9 @@ def write_section(llm: LLM, req: dict, source_text: str, outline: dict, index: i
         f"{' '.join(position)}\n"
         f"Length: about {round(minutes * WORDS_PER_MINUTE)} words.\n\n"
         f"THE LAST LINES SO FAR (continue naturally from here, don't repeat them):\n{recent}\n\n"
-        'Reply with JSON: {"lines": [{"speaker": ' + speakers + ', "text": "..."}]}'
+        'Give every line a "tone" that says how it should be delivered, one of: '
+        'neutral, excited, curious, amused, surprised, warm, thoughtful, serious.\n'
+        'Reply with JSON: {"lines": [{"speaker": ' + speakers + ', "tone": "curious", "text": "..."}]}'
     )
     data = llm.chat_json(system, user, max_tokens=6000)
     lines = []
@@ -94,8 +108,10 @@ def write_section(llm: LLM, req: dict, source_text: str, outline: dict, index: i
     for line in data.get("lines", []):
         speaker = str(line.get("speaker", "A")).strip().upper()[:1]
         text = str(line.get("text", "")).strip()
+        tone = str(line.get("tone", "neutral")).strip().lower()
         if text:
-            lines.append({"speaker": speaker if speaker in valid else "A", "text": text})
+            lines.append({"speaker": speaker if speaker in valid else "A", "text": text,
+                          "tone": tone if tone in TONES else "neutral", "section": index})
     if not lines:
         raise ValueError(f"The LLM wrote an empty section {index + 1}. Try again or try another model.")
     return lines

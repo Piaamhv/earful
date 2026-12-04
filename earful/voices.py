@@ -1,17 +1,11 @@
-"""Local voices: Kokoro (neural, natural) or macOS's built-in `say` voices. Nothing is sent online."""
+"""Local voices: Kokoro (natural neural voices, 9 languages) and Piper (Persian). Nothing is sent online."""
 from __future__ import annotations
 
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
 import threading
-from pathlib import Path
 
 import numpy as np
 import requests
-import soundfile as sf
 
 from .config import KOKORO_MODEL, KOKORO_MODEL_URL, KOKORO_VOICES, KOKORO_VOICES_URL, MODELS_DIR
 
@@ -36,7 +30,7 @@ def clean_for_speech(text: str) -> str:
 
 def split_sentences(text: str, max_chars: int = 280) -> list[str]:
     """Kokoro reads up to ~500 phonemes at once, so feed it sentence-sized pieces."""
-    sentences = re.split(r"(?<=[.!?…])\s+", text)
+    sentences = re.split(r"(?<=[.!?…؟])\s+", text)
     chunks, current = [], ""
     for sentence in sentences:
         while len(sentence) > max_chars:  # very long sentence: break at a comma or space
@@ -127,46 +121,108 @@ def kokoro_say(text: str, voice: str, speed: float = 1.0) -> np.ndarray:
     return np.concatenate(pieces) if pieces else np.zeros(1, dtype=np.float32)
 
 
-# ---------------------------------------------------------------- macOS `say`
-
-def macos_available() -> bool:
-    return sys.platform == "darwin" and shutil.which("say") is not None
-
-
-def macos_voices() -> list[dict]:
-    if not macos_available():
-        return []
-    out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True).stdout
-    voices = []
-    for line in out.splitlines():
-        m = re.match(r"^(.+?)\s{2,}([a-z]{2}[_-][A-Za-z]+)\s", line)
-        if m:
-            name, locale = m.group(1).strip(), m.group(2)
-            voices.append({"id": name, "label": f"{name} ({locale})", "language": locale})
-    return voices
+# ---------------------------------------------------------------- Piper (Persian)
+# Kokoro has no Persian voices, so Farsi episodes use Piper: also free, local and offline.
+PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+PIPER_VOICES = {  # id -> (repo path, display name)
+    "fa_IR-amir-medium": ("fa/fa_IR/amir/medium", "Amir"),
+    "fa_IR-gyro-medium": ("fa/fa_IR/gyro/medium", "Gyro"),
+    "fa_IR-ganji-medium": ("fa/fa_IR/ganji/medium", "Ganji"),
+    "fa_IR-ganji_adabi-medium": ("fa/fa_IR/ganji_adabi/medium", "Ganji (literary)"),
+    "fa_IR-reza_ibrahim-medium": ("fa/fa_IR/reza_ibrahim/medium", "Reza & Ibrahim"),
+    "fa_IR-magnoliasis-medium": ("fa/fa_IR/magnoliasis/medium", "Magnolia"),
+}
+_piper: dict = {}
+_piper_lock = threading.Lock()
 
 
-def macos_say(text: str, voice: str, speed: float = 1.0) -> np.ndarray:
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "line.wav"
-        rate = str(int(180 * speed))
-        subprocess.run(
-            ["say", "-v", voice, "-r", rate, "--file-format=WAVE", f"--data-format=LEF32@{SAMPLE_RATE}", "-o", str(out), clean_for_speech(text)],
-            check=True,
-        )
-        samples, _ = sf.read(out, dtype="float32")
-    if samples.ndim > 1:
-        samples = samples.mean(axis=1)
-    return samples
+def piper_ready(vid: str) -> bool:
+    return (MODELS_DIR / "piper" / f"{vid}.onnx").exists() and (MODELS_DIR / "piper" / f"{vid}.onnx.json").exists()
+
+
+def download_piper(vid: str, progress=None) -> None:
+    folder = MODELS_DIR / "piper"
+    folder.mkdir(parents=True, exist_ok=True)
+    path, name = PIPER_VOICES[vid]
+    for suffix in (".onnx.json", ".onnx"):
+        dest = folder / f"{vid}{suffix}"
+        if dest.exists():
+            continue
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        with requests.get(f"{PIPER_BASE}/{path}/{vid}{suffix}", stream=True, timeout=60) as r:
+            r.raise_for_status()
+            total = int(r.headers.get("content-length", 0)) or 1
+            done = 0
+            with open(tmp, "wb") as f:
+                for block in r.iter_content(1 << 20):
+                    f.write(block)
+                    done += len(block)
+                    if progress:
+                        progress(done / total, f"Downloading the Persian voice {name} ({done >> 20} of {total >> 20} MB)…")
+        tmp.replace(dest)
+
+
+def _get_piper(vid: str):
+    with _piper_lock:
+        if vid not in _piper:
+            if not piper_ready(vid):
+                download_piper(vid)
+            try:
+                from piper_tts import PiperVoice
+            except ImportError:  # older package name
+                from piper import PiperVoice
+            _piper[vid] = PiperVoice.load(str(MODELS_DIR / "piper" / f"{vid}.onnx"))
+        return _piper[vid]
+
+
+def _resample(samples: np.ndarray, sr: int) -> np.ndarray:
+    if sr == SAMPLE_RATE or not samples.size:
+        return samples.astype(np.float32)
+    n = int(round(len(samples) * SAMPLE_RATE / sr))
+    return np.interp(np.linspace(0, len(samples) - 1, n), np.arange(len(samples)), samples).astype(np.float32)
+
+
+def piper_say(text: str, vid: str, speed: float = 1.0) -> np.ndarray:
+    try:
+        from piper_tts import SynthesisConfig
+    except ImportError:
+        from piper import SynthesisConfig
+    voice = _get_piper(vid)
+    cfg = SynthesisConfig(length_scale=1.0 / max(0.5, speed), noise_scale=0.7, noise_w_scale=0.9)
+    pieces = []
+    for chunk in voice.synthesize(clean_for_speech(text), syn_config=cfg):
+        pieces.append(_resample(chunk.audio_float_array, chunk.sample_rate))
+        pieces.append(np.zeros(int(0.12 * SAMPLE_RATE), dtype=np.float32))
+    return np.concatenate(pieces) if pieces else np.zeros(1, dtype=np.float32)
 
 
 # ---------------------------------------------------------------- shared
+# Which voices fit which episode language (Kokoro voice ids start with a language letter).
+LANGUAGE_VOICES = {
+    "English": ("a", "b"), "Spanish": ("e",), "French": ("f",), "Italian": ("i",),
+    "Portuguese": ("p",), "Hindi": ("h",), "Japanese": ("j",), "Chinese": ("z",), "Persian": ("piper",),
+}
 
-def list_voices(engine: str) -> list[dict]:
-    return macos_voices() if engine == "macos" else kokoro_voices()
+
+def list_voices(language: str | None = None) -> list[dict]:
+    """Voices for an episode language. With no language: every Kokoro voice."""
+    if language == "Persian":
+        return [{"id": f"piper:{vid}", "label": name, "language": "Persian"} for vid, (_, name) in PIPER_VOICES.items()]
+    voices = kokoro_voices()
+    prefixes = LANGUAGE_VOICES.get(language or "")
+    return [v for v in voices if v["id"][0] in prefixes] if prefixes else voices
 
 
-def speak(engine: str, text: str, voice: str, speed: float = 1.0) -> np.ndarray:
-    if engine == "macos":
-        return macos_say(text, voice, speed)
+def speak(text: str, voice: str, speed: float = 1.0) -> np.ndarray:
+    if voice.startswith("piper:"):
+        return piper_say(text, voice.split(":", 1)[1], speed)
     return kokoro_say(text, voice, speed)
+
+
+def ensure_ready(voice_ids, progress=None) -> None:
+    """Download whatever voice models these voices need, before recording starts."""
+    if any(not v.startswith("piper:") for v in voice_ids) and not kokoro_ready():
+        download_kokoro(progress)
+    for v in voice_ids:
+        if v.startswith("piper:") and not piper_ready(v.split(":", 1)[1]):
+            download_piper(v.split(":", 1)[1], progress)

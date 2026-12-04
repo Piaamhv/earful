@@ -1,7 +1,10 @@
 // Earful front end: plain JavaScript, no build step.
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
 const $ = (id) => document.getElementById(id);
-const state = { settings: {}, providers: {}, styles: [], voices: [], styleId: "educational", hostCount: 2, files: [], episode: null };
+const state = {
+  settings: {}, providers: {}, styles: [], voices: [], projects: [], episodes: [], jobs: {},
+  styleId: "educational", hostCount: 2, files: [], music: "off", episode: null, projectId: null, editing: false,
+};
 
 const DEFAULT_HOSTS = [
   { name: "Maya", voice: "af_heart" },
@@ -18,27 +21,35 @@ async function api(path, opts = {}) {
   return data;
 }
 
-function toast(msg, ms = 3200) {
+function toast(msg, ms = 3200, action) {
   const t = $("toast");
-  t.textContent = msg;
+  t.innerHTML = "";
+  t.append(document.createTextNode(msg));
+  if (action) {
+    const b = document.createElement("button");
+    b.className = "toast-action";
+    b.textContent = action.label;
+    b.onclick = () => { t.classList.add("hidden"); action.run(); };
+    t.append(b);
+  }
   t.classList.remove("hidden");
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => t.classList.add("hidden"), ms);
 }
 
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // ------------------------------------------------------------ start up
 async function boot() {
   const b = await api("/api/bootstrap");
-  state.settings = b.settings; state.providers = b.providers; state.styles = b.styles;
-  state.engines = b.engines;
+  state.settings = b.settings; state.providers = b.providers; state.styles = b.styles; state.projects = b.projects || [];
   setRate(+b.settings.playback_rate || 1);
   restoreForm();
   renderStyles();
   await loadVoices();
   renderHosts();
   await refreshLibrary();
+  pollJobs();
   if (!b.settings.has_key?.[b.settings.provider] && b.providers[b.settings.provider]?.needs_key) {
     $("create-hint").textContent = "First, add your AI provider and key in Settings.";
   }
@@ -52,6 +63,7 @@ function restoreForm() {
   if (last.minutes) $("minutes").value = last.minutes;
   if (last.speed) $("speed").value = last.speed;
   if (last.language) $("language").value = last.language;
+  setMusic(last.music || "off");
   syncSliders();
   document.querySelectorAll("#host-count button").forEach((b) => b.classList.toggle("on", +b.dataset.n === state.hostCount));
 }
@@ -61,6 +73,29 @@ function syncSliders() {
   $("speed-out").textContent = `${(+$("speed").value).toFixed(2).replace(/0$/, "")}×`;
 }
 $("minutes").oninput = $("speed").oninput = syncSliders;
+
+function setMusic(m) {
+  state.music = m;
+  document.querySelectorAll("#music button").forEach((b) => b.classList.toggle("on", b.dataset.m === m));
+}
+document.querySelectorAll("#music button").forEach((b) => (b.onclick = () => setMusic(b.dataset.m)));
+
+// ------------------------------------------------------------ views
+function showView(name) {
+  for (const v of ["new", "episode", "project"]) $(`view-${v}`).classList.toggle("hidden", v !== name);
+  state.view = name;
+  $("nav-new").classList.toggle("active", name === "new");
+  document.querySelectorAll("#library .nav-item").forEach((b) => b.classList.toggle("active", name === "episode" && b.dataset.id === state.episode?.id));
+  document.querySelectorAll("#projects .nav-item").forEach((b) => b.classList.toggle("active", name === "project" && b.dataset.id === state.projectId));
+  document.querySelector(".main").scrollTo(0, 0);
+}
+
+function openNew(projectId) {
+  state.episode = null;
+  if (projectId !== undefined) $("project-select").value = projectId || "";
+  showView("new");
+}
+$("nav-new").onclick = () => openNew(state.view === "project" ? state.projectId : undefined);
 
 // ------------------------------------------------------------ styles
 function renderStyles() {
@@ -97,13 +132,20 @@ $("save-style").onclick = async () => {
   toast(`Saved “${name}”`);
 };
 
-// ------------------------------------------------------------ hosts & voices
+// ------------------------------------------------------------ hosts & voices (matched to the language)
 async function loadVoices() {
-  try { state.voices = (await api("/api/voices")).voices; } catch { state.voices = []; }
-  // If the saved voices don't exist in this engine (e.g. after switching), pick sensible ones.
+  const language = $("language").value;
+  try { state.voices = (await api(`/api/voices?language=${encodeURIComponent(language)}`)).voices; } catch { state.voices = []; }
   const ids = state.voices.map((v) => v.id);
-  state.hosts.forEach((h, i) => { if (!ids.includes(h.voice)) h.voice = ids[i] || ids[0] || ""; });
+  // Default picks: a female and a male voice where we can tell, otherwise the first two.
+  const female = ids.find((id) => id[1] === "f") || ids[0];
+  const male = ids.find((id) => id[1] === "m") || ids[1] || ids[0];
+  const persian = language === "Persian" ? [ids[0], ids[1] || ids[0]] : null;
+  state.hosts.forEach((h, i) => {
+    if (!ids.includes(h.voice)) h.voice = persian ? persian[i % 2] : (i === 0 ? female : male) || "";
+  });
 }
+$("language").onchange = async () => { await loadVoices(); renderHosts(); };
 
 function setHostCount(n) {
   state.hostCount = n;
@@ -116,11 +158,11 @@ function renderHosts() {
   const box = $("hosts");
   box.innerHTML = "";
   while (state.hosts.length < 2) state.hosts.push({ ...DEFAULT_HOSTS[state.hosts.length] });
-  state.hosts.slice(0, state.hostCount).forEach((h, i) => {
+  state.hosts.slice(0, state.hostCount).forEach((h) => {
     const row = document.createElement("div");
     row.className = "host";
     const options = state.voices.map((v) => `<option value="${escapeHtml(v.id)}" ${v.id === h.voice ? "selected" : ""}>${escapeHtml(v.label)}</option>`).join("");
-    row.innerHTML = `<input value="${escapeHtml(h.name)}" placeholder="Host name"><select>${options}</select><button class="play" title="Hear this voice">▶</button>`;
+    row.innerHTML = `<input value="${escapeHtml(h.name)}" placeholder="Host name" dir="auto"><select>${options}</select><button class="play" title="Hear this voice">▶</button>`;
     const [name, select, play] = row.children;
     name.oninput = () => (h.name = name.value);
     select.onchange = () => (h.voice = select.value);
@@ -132,25 +174,27 @@ function renderHosts() {
 let previewAudio;
 async function previewVoice(host, btn) {
   btn.classList.add("loading");
+  if (host.voice.startsWith("piper:")) toast("Getting this Persian voice ready (the first time downloads it, about 60 MB)…", 6000);
   try {
     const blob = await api("/api/preview-voice", { method: "POST", json: { voice: host.voice, name: host.name, speed: +$("speed").value } });
     previewAudio?.pause();
     previewAudio = new Audio(URL.createObjectURL(blob));
     previewAudio.play();
   } catch (e) {
-    toast(e.message.includes("download") ? "Downloading voices the first time… try again in a minute." : e.message);
+    toast(e.message.includes("download") ? "Downloading voices the first time… try again in a minute." : e.message, 6000);
   } finally {
     btn.classList.remove("loading");
   }
 }
 
-// ------------------------------------------------------------ files
-const drop = $("drop");
-$("files").onchange = (e) => addFiles(e.target.files);
-drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
-drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); };
-function addFiles(list) { state.files.push(...list); renderFiles(); }
+// ------------------------------------------------------------ files (new episode)
+function dropZone(zone, input, onFiles) {
+  input.onchange = (e) => { onFiles([...e.target.files]); input.value = ""; };
+  zone.ondragover = (e) => { e.preventDefault(); zone.classList.add("over"); };
+  zone.ondragleave = () => zone.classList.remove("over");
+  zone.ondrop = (e) => { e.preventDefault(); zone.classList.remove("over"); onFiles([...e.dataTransfer.files]); };
+}
+dropZone($("drop"), $("files"), (list) => { state.files.push(...list); renderFiles(); });
 function renderFiles() {
   const box = $("file-list");
   box.innerHTML = "";
@@ -163,7 +207,7 @@ function renderFiles() {
   });
 }
 
-// ------------------------------------------------------------ create
+// ------------------------------------------------------------ create (runs in the background)
 $("create").onclick = async () => {
   const style = state.styles.find((s) => s.id === state.styleId) || state.styles[0];
   const hosts = state.hosts.slice(0, state.hostCount).map((h, i) => ({ name: h.name.trim() || `Host ${i + 1}`, voice: h.voice }));
@@ -176,108 +220,291 @@ $("create").onclick = async () => {
     minutes: +$("minutes").value,
     speed: +$("speed").value,
     language: $("language").value,
+    music: state.music,
+    project_id: $("project-select").value || null,
     urls: $("urls").value.split("\n"),
     notes: $("notes").value.trim(),
   };
-  if (!req.topic && !state.files.length && !req.notes && !req.urls.some((u) => u.trim())) {
+  if (!req.topic && !state.files.length && !req.notes && !req.urls.some((u) => u.trim()) && !req.project_id) {
     $("topic").focus();
     return toast("Tell Earful what the episode should be about.");
   }
   // Remember the form for next time.
-  api("/api/settings", { method: "POST", json: { last: { styleId: state.styleId, hostCount: state.hostCount, hosts: state.hosts, minutes: req.minutes, speed: req.speed, language: req.language } } });
+  api("/api/settings", { method: "POST", json: { last: { styleId: state.styleId, hostCount: state.hostCount, hosts: state.hosts, minutes: req.minutes, speed: req.speed, language: req.language, music: state.music } } });
 
   const form = new FormData();
   form.append("request", JSON.stringify(req));
   state.files.forEach((f) => form.append("files", f));
-  showProgress("Creating your episode", "Reading your material…");
+  $("create").disabled = true;
   try {
     const { job } = await api("/api/generate", { method: "POST", body: form });
-    await followJob(job);
+    state.jobs[job] = { id: job, title: req.topic || "New episode", progress: 0, message: "Starting…", done: false };
+    renderJobs();
+    // Clear the topic and material so the next idea can go in straight away.
+    $("topic").value = ""; $("notes").value = ""; $("urls").value = ""; state.files = []; renderFiles();
+    toast(audio.paused ? "Creating your episode. Its progress is in the sidebar." : "Creating your episode. Keep listening, it's in the sidebar.", 4500);
+    pollJobs();
   } catch (e) {
-    hideProgress();
     toast(e.message, 6000);
+  } finally {
+    $("create").disabled = false;
   }
 };
 
-function showProgress(title, msg) {
-  $("progress-title").textContent = title;
-  $("progress-msg").textContent = msg;
-  $("progress-bar").style.width = "2%";
-  $("progress").classList.remove("hidden");
+// Episodes being made show as cards in the sidebar, so you can keep listening and browsing.
+let jobTimer;
+async function pollJobs() {
+  clearTimeout(jobTimer);
+  let list = [];
+  try { list = (await api("/api/jobs")).jobs; } catch { /* app is closing */ }
+  const before = state.jobs;
+  state.jobs = {};
+  for (const j of list) {
+    state.jobs[j.id] = j;
+    const was = before[j.id];
+    if (j.done && (!was || !was.done)) onJobDone(j);
+  }
+  renderJobs();
+  if (list.some((j) => !j.done)) jobTimer = setTimeout(pollJobs, 900);
 }
-const hideProgress = () => $("progress").classList.add("hidden");
 
-async function followJob(jobId) {
-  $("progress-cancel").onclick = () => api(`/api/jobs/${jobId}/cancel`, { method: "POST" });
-  while (true) {
-    await new Promise((r) => setTimeout(r, 700));
-    const j = await api(`/api/jobs/${jobId}`);
-    $("progress-msg").textContent = j.message;
-    $("progress-bar").style.width = `${Math.max(2, j.progress * 100)}%`;
-    if (j.done) {
-      hideProgress();
-      if (j.error) return toast(j.error, 7000);
-      await refreshLibrary();
-      openEpisode(j.episode.id);
-      return toast("Your episode is ready 🎧");
-    }
+async function onJobDone(j) {
+  if (j.error) {
+    if (j.error !== "Cancelled.") toast(`Couldn't make “${j.title}”: ${j.error}`, 9000);
+    else api(`/api/jobs/${j.id}/dismiss`, { method: "POST" });
+    return;
+  }
+  await refreshLibrary();
+  api(`/api/jobs/${j.id}/dismiss`, { method: "POST" }).then(() => { delete state.jobs[j.id]; renderJobs(); });
+  const open = () => openEpisode(j.episode.id);
+  if (audio.paused && state.view === "new") open(); // nothing playing and you're waiting: show it
+  toast(`“${j.episode.title}” is ready 🎧`, 7000, { label: "Open", run: open });
+}
+
+function renderJobs() {
+  const box = $("jobs");
+  const jobs = Object.values(state.jobs).filter((j) => !j.done || j.error);
+  box.innerHTML = "";
+  for (const j of jobs) {
+    const card = document.createElement("div");
+    card.className = "job" + (j.error ? " failed" : "");
+    const waiting = !j.done && j.progress === 0 && /Waiting/.test(j.message || "");
+    card.innerHTML = `<div class="job-title" dir="auto">${escapeHtml(j.title)}</div>
+      <div class="job-msg">${escapeHtml(j.error ? j.error : j.message)}</div>
+      ${j.error ? "" : `<div class="bar"><div style="width:${Math.max(3, j.progress * 100)}%"></div></div>`}
+      <button class="link job-btn">${j.error ? "Dismiss" : waiting ? "Remove" : "Cancel"}</button>`;
+    card.querySelector(".job-btn").onclick = async () => {
+      if (j.error) await api(`/api/jobs/${j.id}/dismiss`, { method: "POST" });
+      else await api(`/api/jobs/${j.id}/cancel`, { method: "POST" });
+      pollJobs();
+    };
+    if (!j.error && !waiting) card.querySelector(".job-msg").insertAdjacentHTML("afterbegin", `<span class="spin"></span>`);
+    box.appendChild(card);
   }
 }
 
-// ------------------------------------------------------------ library & episodes
+// ------------------------------------------------------------ library & projects (sidebar)
 async function refreshLibrary() {
-  const { episodes } = await api("/api/episodes");
+  const [{ episodes }, { projects }] = await Promise.all([api("/api/episodes"), api("/api/projects")]);
+  state.episodes = episodes;
+  state.projects = projects;
+  renderProjectsNav();
+  renderProjectSelects();
   const box = $("library");
   box.innerHTML = episodes.length ? "" : `<div class="empty">Your episodes will appear here.</div>`;
-  for (const ep of episodes) {
+  for (const ep of episodes) box.appendChild(episodeNavItem(ep));
+  syncPlayButtons();
+  if (state.view === "project") renderProjectEpisodes();
+}
+
+function episodeNavItem(ep) {
+  const b = document.createElement("button");
+  b.className = "nav-item" + (state.view === "episode" && state.episode?.id === ep.id ? " active" : "");
+  b.dataset.id = ep.id;
+  const date = new Date(ep.created).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const project = state.projects.find((p) => p.id === ep.project);
+  b.innerHTML = `<span dir="auto">${escapeHtml(ep.title)}</span><small>${date} · ${fmtDuration(ep.duration_sec)}${project ? ` · ${escapeHtml(project.name)}` : ""}</small>`;
+  b.onclick = () => openEpisode(ep.id);
+  return b;
+}
+
+const FOLDER = '<svg viewBox="0 0 20 20" class="folder"><path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h3.6c.4 0 .8.2 1.1.5L10 6h6a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z"/></svg>';
+
+function renderProjectsNav() {
+  const box = $("projects");
+  box.innerHTML = state.projects.length ? "" : `<div class="empty">Group related episodes. Click + to start one.</div>`;
+  for (const p of state.projects) {
+    const count = state.episodes.filter((e) => e.project === p.id).length;
     const b = document.createElement("button");
-    b.className = "nav-item" + (state.episode?.id === ep.id ? " active" : "") + (player.ep?.id === ep.id && !audio.paused ? " playing" : "");
-    b.dataset.id = ep.id;
-    const date = new Date(ep.created).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    b.innerHTML = `<span>${escapeHtml(ep.title)}</span><small>${date} · ${fmtDuration(ep.duration_sec)}</small>`;
-    b.onclick = () => openEpisode(ep.id);
+    b.className = "nav-item project-item" + (state.view === "project" && state.projectId === p.id ? " active" : "");
+    b.dataset.id = p.id;
+    b.innerHTML = `${FOLDER}<span dir="auto">${escapeHtml(p.name)}</span><small>${count}</small>`;
+    b.onclick = () => openProject(p.id);
     box.appendChild(b);
   }
 }
 
-const fmtDuration = (s) => (s ? `${Math.round(s / 60)} min` : "no audio");
+function renderProjectSelects() {
+  const opts = `<option value="">No project</option>` + state.projects.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("");
+  for (const id of ["project-select", "ep-project"]) {
+    const sel = $(id);
+    const keep = sel.value;
+    sel.innerHTML = opts;
+    sel.value = state.projects.some((p) => p.id === keep) ? keep : "";
+  }
+  if (state.episode) $("ep-project").value = state.episode.project || "";
+}
+
+const fmtDuration = (s) => (s ? `${Math.max(1, Math.round(s / 60))} min` : "no audio");
 
 function coverStyle(title) {
   let h = 0;
   for (const c of title) h = (h * 31 + c.charCodeAt(0)) % 360;
   return `linear-gradient(145deg, hsl(${h} 70% 58%), hsl(${(h + 50) % 360} 75% 45%))`;
 }
+// Two initials for Latin-script titles; one letter for scripts like Persian, where letters join up.
+const initials = (title) => /^[\x00-\u024f\s]*$/.test(title)
+  ? title.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase()
+  : [...title.trim()][0] || "";
 
-function setActiveNav(id) {
-  $("nav-new").classList.toggle("active", !id);
-  document.querySelectorAll("#library .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.id === id));
+// ------------------------------------------------------------ project page
+$("new-project").onclick = () => {
+  $("np-name").value = ""; $("np-desc").value = "";
+  $("project-sheet").classList.remove("hidden");
+  setTimeout(() => $("np-name").focus(), 50);
+};
+$("np-cancel").onclick = () => $("project-sheet").classList.add("hidden");
+$("project-sheet").onclick = (e) => { if (e.target.id === "project-sheet") $("project-sheet").classList.add("hidden"); };
+$("np-name").onkeydown = (e) => { if (e.key === "Enter") $("np-create").onclick(); };
+$("np-create").onclick = async () => {
+  const name = $("np-name").value.trim();
+  if (!name) return $("np-name").focus();
+  const p = await api("/api/projects", { method: "POST", json: { name, description: $("np-desc").value.trim() } });
+  $("project-sheet").classList.add("hidden");
+  await refreshLibrary();
+  openProject(p.id);
+  setTimeout(() => $("pj-instructions").focus(), 100);
+};
+
+function openProject(id) {
+  const p = state.projects.find((x) => x.id === id);
+  if (!p) return;
+  state.projectId = id;
+  state.episode = null;
+  $("pj-name").value = p.name;
+  $("pj-desc").value = p.description || "";
+  $("pj-instructions").value = p.instructions || "";
+  $("pj-saved").textContent = "";
+  renderKnowledge(p.knowledge || []);
+  renderProjectEpisodes();
+  showView("project");
 }
 
+let saveTimer;
+function saveProject(field, value) {
+  clearTimeout(saveTimer);
+  $("pj-saved").textContent = "Saving…";
+  saveTimer = setTimeout(async () => {
+    const p = await api(`/api/projects/${state.projectId}`, { method: "PUT", json: { [field]: value } });
+    Object.assign(state.projects.find((x) => x.id === p.id), p);
+    $("pj-saved").textContent = "Saved ✓";
+    if (field === "name") { renderProjectsNav(); renderProjectSelects(); }
+  }, 500);
+}
+$("pj-name").oninput = () => saveProject("name", $("pj-name").value);
+$("pj-desc").oninput = () => saveProject("description", $("pj-desc").value);
+$("pj-instructions").oninput = () => saveProject("instructions", $("pj-instructions").value);
+$("pj-new-episode").onclick = () => openNew(state.projectId);
+$("pj-delete").onclick = async () => {
+  const p = state.projects.find((x) => x.id === state.projectId);
+  if (!confirm(`Delete the project “${p.name}”? Its instructions and files are removed. Its episodes stay in your library.`)) return;
+  await api(`/api/projects/${p.id}`, { method: "DELETE" });
+  state.projectId = null;
+  await refreshLibrary();
+  openNew(null);
+};
+
+dropZone($("pj-drop"), $("pj-files"), async (list) => {
+  if (!list.length) return;
+  const form = new FormData();
+  list.forEach((f) => form.append("files", f));
+  try {
+    const r = await api(`/api/projects/${state.projectId}/knowledge`, { method: "POST", body: form });
+    renderKnowledge(r.knowledge);
+    state.projects.find((x) => x.id === state.projectId).knowledge = r.knowledge;
+    toast(`Added ${r.added.length} file${r.added.length === 1 ? "" : "s"} to the project`);
+  } catch (e) { toast(e.message, 6000); }
+});
+
+function renderKnowledge(items) {
+  const box = $("pj-knowledge");
+  box.innerHTML = items.length ? "" : `<div class="empty">No files yet. Episodes in this project will read everything you add here.</div>`;
+  for (const k of items) {
+    const row = document.createElement("div");
+    row.className = "k-item";
+    row.innerHTML = `<span class="k-name" dir="auto">${escapeHtml(k.name.replace(/\.txt$/, ""))}</span><small>${k.chars < 1000 ? k.chars : Math.round(k.chars / 1000) + "k"} characters</small><button title="Remove">✕</button>`;
+    row.querySelector("button").onclick = async () => {
+      const r = await api(`/api/projects/${state.projectId}/knowledge/${encodeURIComponent(k.name)}`, { method: "DELETE" });
+      renderKnowledge(r.knowledge);
+      state.projects.find((x) => x.id === state.projectId).knowledge = r.knowledge;
+    };
+    box.appendChild(row);
+  }
+}
+
+function renderProjectEpisodes() {
+  const box = $("pj-episodes");
+  const eps = state.episodes.filter((e) => e.project === state.projectId);
+  box.innerHTML = eps.length ? "" : `<div class="empty card-empty">No episodes yet. Make the first one with “New episode in this project”, or move an existing episode here from its page.</div>`;
+  for (const ep of eps) {
+    const row = document.createElement("button");
+    row.className = "ep-row";
+    const date = new Date(ep.created).toLocaleDateString(undefined, { dateStyle: "medium" });
+    row.innerHTML = `<span class="ep-thumb" style="background:${coverStyle(ep.title)}">${escapeHtml(initials(ep.title))}</span>
+      <span class="ep-row-text"><span class="ep-row-title" dir="auto">${escapeHtml(ep.title)}</span><small dir="auto">${date} · ${fmtDuration(ep.duration_sec)}${ep.summary ? " · " + escapeHtml(ep.summary) : ""}</small></span>
+      ${ep.audio ? `<span class="ep-row-play" title="Play">${ICONS.play}</span>` : ""}`;
+    row.onclick = (e) => {
+      if (e.target.closest(".ep-row-play")) api(`/api/episodes/${ep.id}`).then((full) => playEpisode(full));
+      else openEpisode(ep.id);
+    };
+    box.appendChild(row);
+  }
+}
+
+// ------------------------------------------------------------ episode page
 async function openEpisode(id) {
   const ep = await api(`/api/episodes/${id}`);
   state.episode = ep;
-  setActiveNav(id);
-  $("view-new").classList.add("hidden");
-  $("view-episode").classList.remove("hidden");
   $("ep-title").textContent = ep.title;
   $("ep-summary").textContent = ep.summary;
   const date = new Date(ep.created).toLocaleDateString(undefined, { dateStyle: "medium" });
-  $("ep-meta").textContent = [date, fmtDuration(ep.duration_sec), ep.style].filter(Boolean).join(" · ");
+  const lang = ep.language && ep.language !== "English" ? (ep.language === "Persian" ? "Persian" : ep.language) : "";
+  $("ep-meta").textContent = [date, fmtDuration(ep.duration_sec), ep.style, lang].filter(Boolean).join(" · ");
   $("ep-cover").style.background = coverStyle(ep.title);
-  $("ep-cover").textContent = ep.title.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  $("ep-cover").textContent = initials(ep.title);
   $("ep-play").classList.toggle("hidden", !ep.audio);
   $("ep-noaudio").classList.toggle("hidden", !!ep.audio);
+  $("ep-project").value = ep.project || "";
+  $("ep-transcript").dir = ep.language === "Persian" ? "rtl" : "ltr";
   renderTranscript(false);
+  showView("episode");
   syncPlayButtons();
-  document.querySelector(".main").scrollTo(0, 0);
 }
+
+$("ep-project").onchange = async () => {
+  const r = await api(`/api/episodes/${state.episode.id}/project`, { method: "POST", json: { project_id: $("ep-project").value || null } });
+  state.episode.project = r.project;
+  const p = state.projects.find((x) => x.id === r.project);
+  toast(p ? `Moved to “${p.name}”` : "Removed from its project");
+  refreshLibrary();
+};
 
 function renderTranscript(editing) {
   const ep = state.episode;
   const names = { A: ep.hosts[0].name, B: ep.hosts[ep.hosts.length - 1].name };
   const times = lineTimes(ep);
   $("ep-transcript").innerHTML = ep.lines
-    .map((l, i) => `<div class="line ${l.speaker}${editing ? " editing" : ""}" data-i="${i}"><div class="who">${escapeHtml(names[l.speaker])}${ep.audio && !editing ? `<span class="ts">${fmtClock(times[i])}</span>` : ""}</div><div class="text" data-i="${i}" ${editing ? 'contenteditable="true"' : ""}>${escapeHtml(l.text)}</div></div>`)
+    .map((l, i) => `<div class="line ${l.speaker}${editing ? " editing" : ""}" data-i="${i}"><div class="who" dir="auto">${escapeHtml(names[l.speaker])}${ep.audio && !editing ? `<span class="ts">${fmtClock(times[i])}</span>` : ""}</div><div class="text" dir="auto" data-i="${i}" ${editing ? 'contenteditable="true"' : ""}>${escapeHtml(l.text)}</div></div>`)
     .join("");
   $("edit-bar").classList.toggle("hidden", !editing);
   state.editing = editing;
@@ -285,31 +512,29 @@ function renderTranscript(editing) {
   if (!editing) highlightLine();
 }
 
-$("nav-new").onclick = () => {
-  state.episode = null;
-  setActiveNav(null);
-  $("view-episode").classList.add("hidden");
-  $("view-new").classList.remove("hidden");
-};
 $("ep-reveal").onclick = () => api(`/api/episodes/${state.episode.id}/reveal`, { method: "POST" }).then((r) => navigator.platform.startsWith("Mac") || toast(r.path));
 $("ep-edit").onclick = () => renderTranscript(true);
 $("edit-cancel").onclick = () => renderTranscript(false);
 $("edit-save").onclick = async () => {
-  const lines = state.episode.lines.map((l, i) => ({ speaker: l.speaker, text: document.querySelector(`.text[data-i="${i}"]`).innerText.trim() })).filter((l) => l.text);
-  showProgress("Re-recording", "Warming up the voices…");
+  const lines = state.episode.lines
+    .map((l, i) => ({ ...l, text: document.querySelector(`.text[data-i="${i}"]`).innerText.trim() }))
+    .filter((l) => l.text);
   try {
     const { job } = await api(`/api/revoice/${state.episode.id}`, { method: "POST", json: { lines, speed: +$("speed").value } });
-    await followJob(job);
-  } catch (e) { hideProgress(); toast(e.message); }
+    state.jobs[job] = { id: job, title: state.episode.title, progress: 0, message: "Starting…", done: false };
+    renderTranscript(false);
+    renderJobs();
+    toast("Re-recording in the background. It's in the sidebar.");
+    pollJobs();
+  } catch (e) { toast(e.message); }
 };
 $("ep-delete").onclick = async () => {
   if (!confirm(`Delete “${state.episode.title}”? This removes its audio and transcript.`)) return;
   if (player.ep?.id === state.episode.id) stopPlayer();
   await api(`/api/episodes/${state.episode.id}`, { method: "DELETE" });
   await refreshLibrary();
-  $("nav-new").onclick();
+  openNew();
 };
-
 
 // ------------------------------------------------------------ player
 // One audio element for the whole app, so an episode keeps playing while you browse.
@@ -359,8 +584,6 @@ function loadEpisode(ep, startAt) {
   $("player").classList.remove("hidden");
 }
 
-const initials = (title) => title.split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase();
-
 function playEpisode(ep, startAt) {
   if (!ep?.audio) return;
   const same = player.ep?.id === ep.id;
@@ -408,7 +631,7 @@ function highlightLine() {
   prev?.classList.remove("now");
   next?.classList.add("now");
   // Follow along, but only while the previous line was on screen (so we don't fight your scrolling).
-  if (next && !audio.paused) {
+  if (next && !audio.paused && state.view === "episode") {
     const main = document.querySelector(".main").getBoundingClientRect();
     const visible = (el) => { const r = el.getBoundingClientRect(); return r.top >= main.top && r.bottom <= main.bottom - 80; };
     if ((!prev || visible(prev)) && !visible(next)) next.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -491,7 +714,7 @@ document.addEventListener("keydown", (e) => {
   if (e.code !== "Space" || e.metaKey || e.ctrlKey) return;
   const t = e.target;
   if (t.closest && t.closest("input, textarea, select, [contenteditable=true], button")) return;
-  if (!$("settings").classList.contains("hidden") || !$("progress").classList.contains("hidden")) return;
+  if (document.querySelector(".overlay:not(.hidden)")) return;
   e.preventDefault();
   togglePlay();
 });
@@ -502,7 +725,11 @@ syncPlayButtons();
 $("nav-settings").onclick = openSettings;
 $("settings-done").onclick = closeSettings;
 $("settings").onclick = (e) => { if (e.target.id === "settings") closeSettings(); };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("settings").classList.contains("hidden")) closeSettings(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("settings").classList.contains("hidden")) closeSettings();
+  $("project-sheet").classList.add("hidden");
+});
 
 function openSettings() {
   const s = state.settings;
@@ -511,10 +738,6 @@ function openSettings() {
   $("s-temp").value = s.temperature;
   $("s-temp-out").textContent = (+s.temperature).toFixed(1);
   $("s-folder").value = s.episodes_dir;
-  document.querySelectorAll("#s-engine button").forEach((b) => {
-    b.classList.toggle("on", b.dataset.v === s.voice_engine);
-    b.disabled = b.dataset.v === "macos" && !state.engines.macos;
-  });
   $("s-test-out").textContent = "Your key stays on this Mac.";
   $("settings").classList.remove("hidden");
 }
@@ -531,9 +754,6 @@ function fillProvider(resetToPreset) {
 }
 $("s-provider").onchange = () => fillProvider(true);
 $("s-temp").oninput = () => ($("s-temp-out").textContent = (+$("s-temp").value).toFixed(1));
-document.querySelectorAll("#s-engine button").forEach((b) => (b.onclick = () => {
-  document.querySelectorAll("#s-engine button").forEach((x) => x.classList.toggle("on", x === b));
-}));
 
 async function saveSettings() {
   const payload = {
@@ -542,15 +762,14 @@ async function saveSettings() {
     base_url: $("s-base").value.trim(),
     temperature: +$("s-temp").value,
     episodes_dir: $("s-folder").value.trim(),
-    voice_engine: document.querySelector("#s-engine button.on")?.dataset.v || "kokoro",
   };
   if ($("s-key").value.trim()) payload.api_key = $("s-key").value.trim();
-  const engineChanged = payload.voice_engine !== state.settings.voice_engine;
+  const folderChanged = payload.episodes_dir !== state.settings.episodes_dir;
   const r = await api("/api/settings", { method: "POST", json: payload });
   state.settings = r.settings;
   $("s-key").value = "";
   fillProvider(false);
-  if (engineChanged) { await loadVoices(); renderHosts(); }
+  if (folderChanged) refreshLibrary();
   const p = state.providers[state.settings.provider];
   $("create-hint").textContent = p.needs_key && !state.settings.has_key?.[state.settings.provider] ? "First, add your AI provider and key in Settings." : "";
 }

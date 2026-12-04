@@ -59,8 +59,8 @@ cat > "$APP/Contents/Info.plist" <<'PL'
   <key>CFBundleName</key><string>Earful</string>
   <key>CFBundleDisplayName</key><string>Earful</string>
   <key>CFBundleIdentifier</key><string>app.earful.desktop</string>
-  <key>CFBundleVersion</key><string>0.2.0</string>
-  <key>CFBundleShortVersionString</key><string>0.2.0</string>
+  <key>CFBundleVersion</key><string>0.3.0</string>
+  <key>CFBundleShortVersionString</key><string>0.3.0</string>
   <key>CFBundleExecutable</key><string>Earful</string>
   <key>CFBundleIconFile</key><string>Earful</string>
   <key>CFBundlePackageType</key><string>APPL</string>

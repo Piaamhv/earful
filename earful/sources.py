@@ -23,7 +23,7 @@ def text_from_file(name: str, data: bytes) -> str:
 
 
 def text_from_url(url: str) -> str:
-    r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0 (Macintosh) Earful/0.1"})
+    r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0 (Macintosh) Earful/0.3"})
     r.raise_for_status()
     if "pdf" in r.headers.get("content-type", ""):
         return text_from_file("page.pdf", r.content)

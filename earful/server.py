@@ -5,7 +5,7 @@ import secrets
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from . import episodes, voices
+from . import episodes, projects, voices
 from .config import PROVIDER_PRESETS, episodes_dir, load_settings, save_settings
 from .llm import LLM, LLMError
 from .sources import combine, text_from_file, text_from_url
@@ -47,7 +47,7 @@ def bootstrap():
         settings=public_settings(s),
         providers=PROVIDER_PRESETS,
         styles=BUILTIN_STYLES + s.get("custom_styles", []),
-        engines={"kokoro": True, "macos": voices.macos_available()},
+        projects=projects.list_projects(s),
         kokoro_ready=voices.kokoro_ready(),
     )
 
@@ -56,7 +56,7 @@ def bootstrap():
 def update_settings():
     s = load_settings()
     data = request.get_json(force=True)
-    for field in ("provider", "base_url", "model", "temperature", "voice_engine", "episodes_dir", "custom_styles", "last", "playback_rate"):
+    for field in ("provider", "base_url", "model", "temperature", "episodes_dir", "custom_styles", "last", "playback_rate"):
         if field in data:
             s[field] = data[field]
     if data.get("api_key") is not None:  # only sent when you type a new one
@@ -76,22 +76,21 @@ def test_llm():
 
 @app.get("/api/voices")
 def list_voices():
-    engine = request.args.get("engine") or load_settings().get("voice_engine", "kokoro")
-    return jsonify(voices=voices.list_voices(engine))
+    return jsonify(voices=voices.list_voices(request.args.get("language")))
 
 
 @app.post("/api/preview-voice")
 def preview_voice():
     data = request.get_json(force=True)
-    engine = load_settings().get("voice_engine", "kokoro")
     name = data.get("name") or "your host"
-    text = data.get("text") or f"Hi, I'm {name}. Welcome to Earful."
+    persian = str(data.get("voice", "")).startswith("piper:")
+    text = data.get("text") or (f"سلام، من {name} هستم. به ارفول خوش آمدید!" if persian else f"Hi, I'm {name}. Welcome to Earful!")
     try:
         import io
 
         import soundfile as sf
 
-        samples = voices.speak(engine, text, data["voice"], float(data.get("speed", 1.0)))
+        samples = voices.speak(text, data["voice"], float(data.get("speed", 1.0)))
         buf = io.BytesIO()
         sf.write(buf, samples, voices.SAMPLE_RATE, format="WAV")
         return buf.getvalue(), 200, {"Content-Type": "audio/wav"}
@@ -118,6 +117,13 @@ def generate():
             return jsonify(error=f"Couldn't open {url}: {exc}"), 400
     if req.get("notes"):
         sources.append(("Pasted notes", req["notes"]))
+    settings = load_settings()
+    project = projects.get_project(settings, req.get("project_id") or "")
+    if project:
+        req["project_instructions"] = project.get("instructions", "")
+        sources.extend(projects.knowledge_sources(settings, project["id"]))
+    else:
+        req["project_id"] = None
     if not req.get("topic") and not sources:
         return jsonify(error="Tell Earful what the episode is about, or add some material."), 400
     return jsonify(job=episodes.start_job(req, combine(sources)))
@@ -129,9 +135,25 @@ def revoice(episode_id):
     old = episodes.get_episode(load_settings(), episode_id)
     if not old:
         abort(404)
-    req = {"topic": old.get("topic", ""), "style_name": old.get("style", ""), "minutes": old.get("minutes_target", 10),
-           "hosts": data.get("hosts") or old["hosts"], "lines": data["lines"], "speed": data.get("speed", 1.0)}
+    req = {"topic": old.get("topic", ""), "title": old.get("title"), "style_name": old.get("style", ""),
+           "minutes": old.get("minutes_target", 10), "hosts": data.get("hosts") or old["hosts"], "lines": data["lines"],
+           "speed": data.get("speed", 1.0), "language": old.get("language", "English"),
+           "music": data.get("music", old.get("music", "off")), "project_id": old.get("project")}
     return jsonify(job=episodes.start_job(req, "", revoice_of=episode_id))
+
+
+@app.get("/api/jobs")
+def all_jobs():
+    """Episodes being made right now (and ones that just finished), so the sidebar can show them."""
+    return jsonify(jobs=[{k: v for k, v in j.items() if k != "cancel"} for j in episodes.JOBS.values()])
+
+
+@app.post("/api/jobs/<job_id>/dismiss")
+def job_dismiss(job_id):
+    job = episodes.JOBS.get(job_id)
+    if job and job["done"]:
+        episodes.JOBS.pop(job_id, None)
+    return jsonify(ok=True)
 
 
 @app.get("/api/jobs/<job_id>")
@@ -172,6 +194,80 @@ def save_position(episode_id):
     ep["position"] = max(0, int((request.get_json(force=True) or {}).get("seconds", 0)))
     (episodes_dir(settings) / episode_id / "episode.json").write_text(json.dumps(ep, indent=2, ensure_ascii=False))
     return jsonify(ok=True)
+
+
+@app.post("/api/episodes/<episode_id>/project")
+def move_episode(episode_id):
+    import json
+
+    settings = load_settings()
+    ep = episodes.get_episode(settings, episode_id)
+    if not ep:
+        abort(404)
+    pid = (request.get_json(force=True) or {}).get("project_id")
+    ep["project"] = pid if pid and projects.get_project(settings, pid) else None
+    (episodes_dir(settings) / episode_id / "episode.json").write_text(json.dumps(ep, indent=2, ensure_ascii=False))
+    return jsonify(ok=True, project=ep["project"])
+
+
+# ---------------------------------------------------------------- projects
+
+@app.get("/api/projects")
+def all_projects():
+    return jsonify(projects=projects.list_projects(load_settings()))
+
+
+@app.post("/api/projects")
+def new_project():
+    data = request.get_json(force=True) or {}
+    p = projects.create_project(load_settings(), data.get("name", ""), data.get("description", ""), data.get("instructions", ""))
+    return jsonify(p)
+
+
+@app.put("/api/projects/<pid>")
+def edit_project(pid):
+    p = projects.update_project(load_settings(), pid, request.get_json(force=True) or {})
+    return jsonify(p) if p else abort(404)
+
+
+@app.delete("/api/projects/<pid>")
+def remove_project(pid):
+    import json
+
+    settings = load_settings()
+    for ep in episodes.list_episodes(settings):  # its episodes stay, outside any project
+        if ep.get("project") == pid:
+            full = episodes.get_episode(settings, ep["id"])
+            full["project"] = None
+            (episodes_dir(settings) / ep["id"] / "episode.json").write_text(json.dumps(full, indent=2, ensure_ascii=False))
+    projects.delete_project(settings, pid)
+    return jsonify(ok=True)
+
+
+@app.post("/api/projects/<pid>/knowledge")
+def add_knowledge(pid):
+    settings = load_settings()
+    if not projects.get_project(settings, pid):
+        abort(404)
+    added = []
+    for f in request.files.getlist("files"):
+        try:
+            text = text_from_file(f.filename, f.read())
+        except Exception as exc:
+            return jsonify(error=f"Couldn't read {f.filename}: {exc}"), 400
+        if text.strip():
+            added.append(projects.add_knowledge(settings, pid, f.filename, text))
+    note = (request.form.get("note") or "").strip()
+    if note:
+        added.append(projects.add_knowledge(settings, pid, request.form.get("note_title") or "Notes", note))
+    return jsonify(added=added, knowledge=projects.list_knowledge(settings, pid))
+
+
+@app.delete("/api/projects/<pid>/knowledge/<name>")
+def delete_knowledge(pid, name):
+    settings = load_settings()
+    projects.remove_knowledge(settings, pid, name)
+    return jsonify(knowledge=projects.list_knowledge(settings, pid))
 
 
 @app.post("/api/episodes/<episode_id>/reveal")

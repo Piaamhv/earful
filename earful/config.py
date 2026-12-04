@@ -44,7 +44,6 @@ DEFAULT_SETTINGS = {
     "model": PROVIDER_PRESETS["openai"]["model"],
     "api_keys": {},  # one key per provider, so switching back and forth keeps them
     "temperature": 0.8,
-    "voice_engine": "kokoro",  # "kokoro" (local neural voices) or "macos" (built-in `say`)
     "episodes_dir": str(DEFAULT_EPISODES_DIR),
     "custom_styles": [],
     "last": {},  # the form as it was last used, so the app opens where you left off

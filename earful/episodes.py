@@ -15,12 +15,25 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from . import voices
+from . import music, voices
 from .config import episodes_dir, load_settings
 from .llm import LLM
 from .writer import write_script
 
-TURN_PAUSE = 0.35  # seconds of silence between speakers
+TURN_PAUSE = 0.35  # seconds of silence between speakers (adjusted per line below)
+
+# How each tone is delivered: speaking-speed factor, loudness, extra pause before the line.
+# Small changes on purpose: enough to hear energy and calm, not enough to sound odd.
+TONE_DELIVERY = {
+    "neutral": (1.00, 0.86, 0.00),
+    "excited": (1.07, 0.95, -0.08),
+    "surprised": (1.05, 0.93, 0.00),
+    "amused": (1.04, 0.90, -0.05),
+    "curious": (1.02, 0.86, 0.00),
+    "warm": (0.98, 0.84, 0.05),
+    "thoughtful": (0.94, 0.80, 0.20),
+    "serious": (0.95, 0.84, 0.10),
+}
 
 
 def slugify(text: str) -> str:
@@ -54,15 +67,21 @@ def encode(wav: Path) -> Path:
     return wav
 
 
-def render_audio(script: dict, req: dict, engine: str, folder: Path, progress) -> Path:
+def render_audio(script: dict, req: dict, folder: Path, progress) -> Path:
     hosts = {"A": req["hosts"][0], "B": req["hosts"][-1]}
     speed = float(req.get("speed", 1.0))
     lines = script["lines"]
-    pause = np.zeros(int(TURN_PAUSE * voices.SAMPLE_RATE), dtype=np.float32)
     wav_path = folder / "episode.wav"
     times = []  # when each line starts, so the transcript can follow along
     try:
-        _record(lines, hosts, engine, speed, pause, wav_path, times, progress)
+        _record(lines, hosts, speed, wav_path, times, progress)
+        style = req.get("music") or "off"
+        if style in music.STYLES:
+            progress(0.97, "Adding background music…")
+            voice, sr = sf.read(wav_path, dtype="float32")
+            mixed, offset = music.mix(voice, style, sr)
+            sf.write(wav_path, mixed, sr, subtype="PCM_16")
+            times = [round(t + offset, 2) for t in times]
     except BaseException:
         wav_path.unlink(missing_ok=True)  # never leave a half-recorded episode behind
         raise
@@ -71,19 +90,37 @@ def render_audio(script: dict, req: dict, engine: str, folder: Path, progress) -
     return encode(wav_path)
 
 
-def _record(lines, hosts, engine, speed, pause, wav_path, times, progress) -> None:
-    pos = 0
+def _pause_before(line: dict, prev: dict | None) -> float:
+    """Natural gaps: quick for short reactions, longer at a new section or a thoughtful line."""
+    if prev is None:
+        return 0.0
+    pause = TURN_PAUSE if line["speaker"] != prev["speaker"] else 0.25
+    if len(line["text"].split()) <= 5:
+        pause -= 0.12  # "Right!", "Wait, really?" come in fast
+    if line.get("section") is not None and line.get("section") != prev.get("section"):
+        pause += 0.6  # a breath between topics
+    pause += TONE_DELIVERY.get(line.get("tone", "neutral"), TONE_DELIVERY["neutral"])[2]
+    return max(0.12, pause)
+
+
+def _record(lines, hosts, speed, wav_path, times, progress) -> None:
+    pos, prev = 0, None
     with sf.SoundFile(wav_path, "w", samplerate=voices.SAMPLE_RATE, channels=1, subtype="PCM_16") as out:
         for i, line in enumerate(lines):
+            gap = np.zeros(int(_pause_before(line, prev) * voices.SAMPLE_RATE), dtype=np.float32)
+            out.write(gap)
+            pos += len(gap)
             times.append(round(pos / voices.SAMPLE_RATE, 2))
             progress(0.47 + 0.5 * i / len(lines), f"Recording line {i + 1} of {len(lines)} ({hosts[line['speaker']]['name']})…")
-            samples = voices.speak(engine, line["text"], hosts[line["speaker"]]["voice"], speed)
+            pace, loud, _ = TONE_DELIVERY.get(line.get("tone", "neutral"), TONE_DELIVERY["neutral"])
+            samples = voices.speak(line["text"], hosts[line["speaker"]]["voice"], speed * pace)
             peak = float(np.max(np.abs(samples))) if samples.size else 0
             if peak > 0:
-                samples = samples * (0.89 / peak)  # even loudness across lines
+                samples = samples * (loud / peak)  # even loudness, with a little life per tone
             out.write(samples)
-            out.write(pause)
-            pos += len(samples) + len(pause)
+            pos += len(samples)
+            prev = line
+        out.write(np.zeros(int(0.5 * voices.SAMPLE_RATE), dtype=np.float32))
 
 
 def transcript_md(script: dict, req: dict) -> str:
@@ -102,6 +139,9 @@ def save_episode(folder: Path, script: dict, req: dict, audio: Path | None, seco
         "style": req.get("style_name", ""),
         "hosts": req["hosts"],
         "minutes_target": req["minutes"],
+        "language": req.get("language", "English"),
+        "music": req.get("music") or "off",
+        "project": req.get("project_id") or None,
         "audio": audio.name if audio else None,
         "duration_sec": round(seconds),
         "lines": script["lines"],
@@ -172,6 +212,7 @@ def busy() -> bool:
 # ---------------------------------------------------------------- background jobs
 
 JOBS: dict[str, dict] = {}
+_WORK = threading.Lock()  # one episode at a time; the next one waits its turn
 
 
 class Cancelled(Exception):
@@ -180,7 +221,9 @@ class Cancelled(Exception):
 
 def start_job(req: dict, source_text: str, revoice_of: str | None = None) -> str:
     job_id = uuid.uuid4().hex[:10]
-    JOBS[job_id] = {"id": job_id, "progress": 0.0, "message": "Starting…", "done": False, "error": None, "episode": None, "cancel": False}
+    title = req.get("title") or (req.get("topic") or "New episode")[:80]
+    JOBS[job_id] = {"id": job_id, "title": title, "progress": 0.0, "message": "Starting…", "done": False, "error": None,
+                    "episode": None, "cancel": False, "started": time.time()}
     threading.Thread(target=_run_job, args=(job_id, req, source_text, revoice_of), daemon=True).start()
     return job_id
 
@@ -194,15 +237,23 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
         job["progress"], job["message"] = round(fraction, 3), message
 
     try:
+        if not _WORK.acquire(blocking=False):
+            progress(0.0, "Waiting for the episode before it to finish…")
+            while not _WORK.acquire(timeout=0.5):
+                progress(0.0, "Waiting for the episode before it to finish…")
+    except Cancelled:
+        job["error"], job["done"] = "Cancelled.", True
+        return
+    try:
         settings = load_settings()
-        engine = settings.get("voice_engine", "kokoro")
-        if engine == "kokoro" and not voices.kokoro_ready():
-            voices.download_kokoro(lambda f, m: progress(0.01, m))
+        voices.ensure_ready([h["voice"] for h in req["hosts"]], lambda f, m: progress(0.01, m))
         if revoice_of:  # re-record an edited script, no LLM needed
             old = get_episode(settings, revoice_of) or {}
             script = {"title": old.get("title", "Episode"), "summary": old.get("summary", ""), "outline": old.get("outline"), "lines": req["lines"]}
+            job["title"] = script["title"]
         else:
             script = write_script(LLM(settings), req, source_text, progress)
+            job["title"] = script["title"]
         stamp = datetime.now().strftime("%Y-%m-%d-%H%M")
         base = episodes_dir(settings) / f"{stamp}-{slugify(script['title'])}"
         folder, n = base, 2
@@ -212,7 +263,7 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
         ACTIVE.add(folder.name)
         try:
             save_episode(folder, script, req, None, 0)  # keep the script even if recording fails
-            audio = render_audio(script, req, engine, folder, progress)
+            audio = render_audio(script, req, folder, progress)
             seconds = _duration(audio)
             job["episode"] = save_episode(folder, script, req, audio, seconds)
         finally:
@@ -224,6 +275,7 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
         traceback.print_exc()
         job["error"] = str(exc) or exc.__class__.__name__
     finally:
+        _WORK.release()
         job["done"] = True
 
 

@@ -8,7 +8,7 @@
 
 1. **You** type a topic, and can add PDFs, links or notes.
 2. **An AI writer** (your choice: OpenAI, Claude, Gemini, OpenRouter, or Ollama on your Mac) plans the episode, then writes it section by section.
-3. **Local voices** (Kokoro, or the macOS voices) read the script. This step happens 100% on your Mac.
+3. **Local voices** read the script: Kokoro (natural voices in 9 languages) and Piper for Persian. This step happens 100% on your Mac.
 4. **You get** an MP3/M4A and a transcript in `~/Music/Earful`.
 
 ## Install (about 3 minutes)
@@ -25,8 +25,11 @@ After that, open Earful from Launchpad or Spotlight like any app. You can delete
 |---|---|
 | 7 built-in styles (Educational, ELI12, Deep dive, Storytelling, Interview, Briefing, Lecture) | Style chips |
 | Save your own style | "Save as my own style…" |
-| Solo or two hosts, names, 54 voices in 9 languages, preview with ▶ | Hosts |
-| Length 3–40 min, speaking speed, language | Episode |
+| Solo or two hosts, names, voices matched to the language, preview with ▶ | Hosts |
+| Length 3–40 min, speaking speed, 9 languages including Persian (Farsi) | Episode |
+| Background music (Off / Calm / Upbeat), generated on your Mac, quieter while people talk | Episode |
+| Projects: group episodes, with shared instructions and knowledge files, like Claude projects | Sidebar → Projects |
+| Keep listening while new episodes are made; they queue up in the sidebar | Sidebar |
 | Feed it PDFs, web links, notes | Material |
 | Edit any line of the script and re-record (no AI cost) | Episode → Edit Script |
 | Play episodes inside the app: play/pause, −15s / +30s, seek, speed 0.8×–2× | Player bar at the bottom |
@@ -40,9 +43,16 @@ After that, open Earful from Launchpad or Spotlight like any app. You can delete
 
 Now nothing leaves your Mac. With 32 GB of RAM or more, try a bigger model like `qwen3:32b` for better scripts.
 
+## How the voices stay natural
+
+- The AI writer gives every line a **tone** (excited, curious, thoughtful, serious…) and writes punctuation for delivery: "!" for energy, "?" for real questions, "..." for a pause.
+- Each tone changes the line slightly: a little faster and louder when excited, slower and softer when thoughtful.
+- Pauses vary: quick for short reactions ("Wait, really?"), longer between topics.
+
 ## Good to know
 
 - **Privacy:** your API key is saved in `~/Library/Application Support/Earful/settings.json`, readable only by your user account. Your material is sent only to the AI provider you picked.
 - **Logs:** `~/Library/Logs/Earful.log`
+- **Persian voices** come from the [Piper voices collection](https://huggingface.co/rhasspy/piper-voices). Each one downloads (about 60 MB) the first time you use it. Check each voice's model card for its licence before sharing episodes commercially.
 - **Run from Terminal:** `cd ~/Library/Application\ Support/Earful/app && .venv/bin/python -m earful` (add `--browser` to open it in a browser tab).
 - **Uninstall:** delete `~/Applications/Earful.app` and `~/Library/Application Support/Earful`.
