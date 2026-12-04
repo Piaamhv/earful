@@ -1,5 +1,18 @@
 # Earful changelog
 
+## 0.5.0 (2026-12-04)
+
+**New: natural Persian voices that run on your Mac (no account, no key)**
+- **Ava** ([Ava-82M](https://huggingface.co/xmanii/Ava-82M), Apache-2.0): a natural, fast Persian voice. Now the default Persian voice. Installs once (about 1.5 GB) the first time you use or preview it.
+- **Chatterbox Persian** (Chatterbox with [Gooya-Bozorg v1.5](https://huggingface.co/Reza2kn/Gooya-Bozorg-v1.5) Persian weights, non-commercial licence): the most natural option, with emotion. Each line's tone sets how expressive it sounds. Slower than Ava. Installs once (about 5 GB) from Settings → Persian voices on your Mac.
+- **Your own host voices**: add a 5–15 second clip of clear Persian speech (WAV, MP3, M4A voice memo or FLAC) in Settings, and Chatterbox speaks in that voice. Built-in voices: Gooya (conversational, calm, mixed) and Ava's voice.
+- Settings shows install progress for each engine. Previewing a voice that isn't installed starts its install.
+- Persian defaults: two Chatterbox voices once it's installed, otherwise Ava plus a second voice. Azure (Dilara, Farid) and the basic Piper voices are still there.
+
+**How it works**
+- Each engine gets its own private Python environment (in Application Support/Earful/engines), so its PyTorch libraries never clash with Earful's own. Earful talks to it through a small worker process (`tts_worker.py`) that stays loaded while you make an episode.
+
+
 ## 0.4.0 (2026-12-04)
 
 **New**

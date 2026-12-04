@@ -5,7 +5,7 @@ import secrets
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from . import episodes, projects, voices
+from . import episodes, localtts, projects, voices
 from .config import PROVIDER_PRESETS, episodes_dir, load_settings, save_settings
 from .llm import LLM, LLMError
 from .sources import combine, text_from_file, text_from_url
@@ -95,8 +95,14 @@ def list_voices():
 def preview_voice():
     data = request.get_json(force=True)
     name = data.get("name") or "your host"
-    persian = str(data.get("voice", "")).startswith(("piper:", "azure:"))
+    persian = voices.is_persian_voice(str(data.get("voice", "")))
     text = data.get("text") or (f"سلام، من {name} هستم. به ارفول خوش آمدید!" if persian else f"Hi, I'm {name}. Welcome to Earful!")
+    engine = str(data.get("voice", "")).split(":", 1)[0]
+    if engine in localtts.ENGINES and not localtts.installed(engine):
+        localtts.install_in_background(engine)
+        spec = localtts.ENGINES[engine]
+        return jsonify(error=f"Installing {spec['name']} ({spec['size']}, one time). Follow it in Settings, then try again.",
+                       installing=engine), 409
     try:
         import io
 
@@ -108,6 +114,40 @@ def preview_voice():
         return buf.getvalue(), 200, {"Content-Type": "audio/wav"}
     except Exception as exc:
         return jsonify(error=str(exc)), 500
+
+
+@app.get("/api/engines")
+def engines_status():
+    return jsonify(engines=localtts.status(), clips=[{"id": i, "label": l} for i, l in localtts.chatterbox_voices()])
+
+
+@app.post("/api/engines/<name>/install")
+def engine_install(name):
+    if name not in localtts.ENGINES:
+        abort(404)
+    localtts.install_in_background(name)
+    return jsonify(engines=localtts.status())
+
+
+@app.post("/api/voice-clips")
+def add_voice_clip():
+    f = request.files.get("file")
+    if not f:
+        return jsonify(error="No file"), 400
+    try:
+        stem = localtts.save_clip(request.form.get("name") or f.filename.rsplit(".", 1)[0], f.read())
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(id=f"chatterbox:{stem}")
+
+
+@app.delete("/api/voice-clips/<stem>")
+def remove_voice_clip(stem):
+    try:
+        localtts.delete_clip(stem)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(ok=True)
 
 
 @app.post("/api/generate")

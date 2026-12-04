@@ -217,7 +217,23 @@
     </div>
 
     <div class="group">
-      <div class="group-title">Natural Persian voices <span class="muted">Microsoft Azure, optional</span></div>
+      <div class="group-title">Persian voices on your Mac <span class="muted">free, private, offline</span></div>
+      <div class="card" id="engines">
+        <div class="row between engine" data-engine="ava">
+          <div><b>Ava</b> <span class="muted">natural, fast · one voice · about 1.5 GB</span><div class="engine-msg muted"></div><div class="bar hidden"><i></i></div></div>
+          <button class="secondary">Install</button>
+        </div>
+        <div class="row between engine" data-engine="chatterbox">
+          <div><b>Chatterbox Persian</b> <span class="muted">most natural, with emotion · copies a voice from a clip · about 5 GB · slower</span><div class="engine-msg muted"></div><div class="bar hidden"><i></i></div></div>
+          <button class="secondary">Install</button>
+        </div>
+        <div class="row between clips-row"><div><span>Chatterbox voices</span><div id="clip-list"></div></div><label class="secondary button-like">Add a voice clip…<input type="file" id="clip-file" accept="audio/*" hidden></label></div>
+      </div>
+      <p class="footnote">Ava uses the Ava-82M model; Chatterbox uses Gooya's Persian weights (free for non-commercial use). To add a host's voice, record 5–15 seconds of clear Persian speech (a voice memo works), name the file after the host (e.g. Sara.m4a) and add it here. Only use voices you have permission to copy.</p>
+    </div>
+
+    <div class="group">
+      <div class="group-title">Persian voices online <span class="muted">Microsoft Azure, optional</span></div>
       <div class="card">
         <div class="row between"><span>Region</span><input id="s-az-region" placeholder="e.g. westeurope"></div>
         <div class="row between"><span>Speech key</span><input id="s-az-key" type="password" placeholder="paste Key 1"></div>

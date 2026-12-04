@@ -158,9 +158,15 @@ async function loadVoices() {
   // Default picks: a female and a male voice where we can tell, otherwise the first two.
   const female = ids.find((id) => id[1] === "f") || ids[0];
   const male = ids.find((id) => id[1] === "m") || ids[1] || ids[0];
-  // Persian: the natural Azure voices when a key is set, otherwise the offline ones.
-  const pool = state.settings.has_azure_key ? ids.filter((id) => id.startsWith("azure:")) : ids.filter((id) => id.startsWith("piper:"));
-  const persian = language === "Persian" ? [pool[0], pool[1] || pool[0]] : null;
+  // Persian: Azure if you set a key; Chatterbox (two different voices) once installed; otherwise Ava + a second voice.
+  const ready = (id) => state.voices.find((v) => v.id === id)?.ready;
+  let persian = null;
+  if (language === "Persian") {
+    const azure = ids.filter((id) => id.startsWith("azure:"));
+    if (state.settings.has_azure_key && azure.length) persian = [azure[0], azure[1] || azure[0]];
+    else if (ready("chatterbox:conversational")) persian = ["chatterbox:conversational", ids.includes("chatterbox:ava") ? "chatterbox:ava" : "ava:ava"];
+    else persian = ["ava:ava", "piper:fa_IR-amir-medium"];
+  }
   state.hosts.forEach((h, i) => {
     if (!ids.includes(h.voice)) h.voice = persian ? persian[i % 2] : (i === 0 ? female : male) || "";
   });
@@ -168,8 +174,8 @@ async function loadVoices() {
 $("language").onchange = async () => {
   await loadVoices();
   renderHosts();
-  if ($("language").value === "Persian" && !state.settings.has_azure_key) {
-    toast("For natural Persian voices (Dilara, Farid), add your Azure key in Settings. Until then, the offline voices are used.", 8000, { label: "Settings", run: openSettings });
+  if ($("language").value === "Persian" && !state.voices.find((v) => v.id === "chatterbox:conversational")?.ready) {
+    toast("Persian uses Ava, a natural local voice. For two natural hosts with emotion, install Chatterbox in Settings.", 9000, { label: "Settings", run: openSettings });
   }
 };
 
@@ -201,6 +207,7 @@ let previewAudio;
 async function previewVoice(host, btn) {
   btn.classList.add("loading");
   if (host.voice.startsWith("piper:")) toast("Getting this Persian voice ready (the first time downloads it, about 60 MB)…", 6000);
+  if (host.voice.startsWith("chatterbox:")) toast("Chatterbox is thinking… (it takes a little while)", 6000);
   if (host.voice.startsWith("azure:") && !state.settings.has_azure_key) {
     btn.classList.remove("loading");
     return toast("Dilara and Farid need your Azure key. Add it in Settings.", 7000, { label: "Settings", run: openSettings });
@@ -211,7 +218,8 @@ async function previewVoice(host, btn) {
     previewAudio = new Audio(URL.createObjectURL(blob));
     previewAudio.play();
   } catch (e) {
-    toast(e.message.includes("download") ? "Downloading voices the first time… try again in a minute." : e.message, 6000);
+    if (e.message.startsWith("Installing")) { toast(e.message, 9000, { label: "Settings", run: openSettings }); watchEngines(); }
+    else toast(e.message.includes("download") ? "Downloading voices the first time… try again in a minute." : e.message, 6000);
   } finally {
     btn.classList.remove("loading");
   }
@@ -775,6 +783,7 @@ function openSettings() {
   $("s-az-key").placeholder = s.has_azure_key ? "Saved ✓ (type to replace)" : "paste Key 1";
   $("s-az-out").textContent = "Used only for Persian voices Dilara and Farid.";
   $("settings").classList.remove("hidden");
+  watchEngines();
 }
 
 function fillProvider(resetToPreset) {
@@ -839,3 +848,62 @@ $("s-az-test").onclick = async () => {
 };
 
 boot().catch((e) => toast(e.message, 8000));
+
+
+// ------------------------------------------------------------ local Persian engines (Ava, Chatterbox)
+let engineTimer = null;
+async function refreshEngines() {
+  let r;
+  try { r = await api("/api/engines"); } catch { return false; }
+  let busy = false;
+  document.querySelectorAll("#engines .engine").forEach((row) => {
+    const e = r.engines[row.dataset.engine];
+    const btn = row.querySelector("button"), msg = row.querySelector(".engine-msg"), bar = row.querySelector(".bar");
+    btn.disabled = e.state === "installing" || e.state === "ready";
+    btn.textContent = e.state === "ready" ? "Installed ✓" : e.state === "installing" ? "Installing…" : e.state === "error" ? "Try again" : "Install";
+    msg.textContent = e.state === "installing" ? e.message : e.state === "error" ? `✕ ${e.message.slice(0, 220)}` : "";
+    bar.classList.toggle("hidden", e.state !== "installing");
+    bar.firstElementChild.style.width = `${Math.round((e.fraction || 0) * 100)}%`;
+    if (e.state === "installing") busy = true;
+  });
+  const box = $("clip-list");
+  box.innerHTML = "";
+  r.clips.forEach((c) => {
+    const pill = document.createElement("span");
+    pill.className = "file-pill";
+    const builtIn = ["conversational", "canonical", "codeswitch"].includes(c.id);
+    pill.innerHTML = `${escapeHtml(c.label)}${builtIn ? "" : ' <button title="Remove">✕</button>'}`;
+    pill.querySelector("button")?.addEventListener("click", async () => {
+      await api(`/api/voice-clips/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+      refreshEngines(); loadVoices().then(renderHosts);
+    });
+    box.appendChild(pill);
+  });
+  return busy;
+}
+async function watchEngines() {
+  clearTimeout(engineTimer);
+  const busy = await refreshEngines();
+  if (busy) engineTimer = setTimeout(watchEngines, 1500);
+  else { await loadVoices(); renderHosts(); }
+}
+document.querySelectorAll("#engines .engine button").forEach((btn) => {
+  btn.onclick = async () => {
+    await api(`/api/engines/${btn.closest(".engine").dataset.engine}/install`, { method: "POST" });
+    watchEngines();
+  };
+});
+$("clip-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const name = file.name.replace(/\.[^.]+$/, "");  // the file name becomes the voice name, e.g. Sara.m4a → Sara
+  const form = new FormData();
+  form.append("file", file);
+  form.append("name", name || file.name);
+  try {
+    await api("/api/voice-clips", { method: "POST", body: form });
+    toast(`Added the voice “${name}”. Pick it for a host in a Persian episode.`, 5000);
+    refreshEngines(); await loadVoices(); renderHosts();
+  } catch (err) { toast(err.message, 6000); }
+};

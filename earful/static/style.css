@@ -342,3 +342,13 @@ input[type=range]::-webkit-slider-thumb {
 
 /* Small explanatory line inside a card */
 .row-note { color: var(--muted); font-size: 12px; margin: -4px 0 10px; }
+
+/* Local Persian engines in Settings */
+#engines .engine { align-items: flex-start; gap: 12px; }
+#engines .engine > div { flex: 1; min-width: 0; }
+#engines .engine-msg { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
+#engines .bar { margin: 6px 0 0; height: 4px; background: var(--bg); }
+#engines .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.4s ease; }
+#engines .clips-row { align-items: flex-start; gap: 12px; }
+#engines #clip-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.button-like { display: inline-block; padding: 6px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; }

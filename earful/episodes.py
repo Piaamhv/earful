@@ -128,7 +128,7 @@ def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0
             tone = line.get("tone", "neutral")
             pace, loud, _ = TONE_DELIVERY.get(tone, TONE_DELIVERY["neutral"])
             voice_id = hosts[line["speaker"]]["voice"]
-            if voice_id.startswith("azure:"):  # Azure carries the tone itself (rate, pitch, volume)
+            if voices.takes_tone(voice_id):  # Azure and Chatterbox act out the tone themselves
                 samples = voices.speak(line["text"], voice_id, speed, tone)
             else:
                 samples = voices.speak(line["text"], voice_id, speed * pace)

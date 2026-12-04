@@ -1,5 +1,6 @@
-"""Voices. Local: Kokoro (natural neural voices, 9 languages) and Piper (basic offline Persian).
-Online, optional: Microsoft Azure's Persian voices (Dilara, Farid), which sound far more natural;
+"""Voices. Local: Kokoro (natural neural voices, 9 languages); for Persian, Ava (fast, natural) and
+Chatterbox with Gooya's Persian weights (most natural, emotional, can copy a voice from a clip),
+plus Piper (basic offline Persian). Online, optional: Microsoft Azure's Persian voices (Dilara, Farid);
 only the line of script being spoken is sent, with your own Azure key."""
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 import requests
 
+from . import localtts
 from .config import KOKORO_MODEL, KOKORO_MODEL_URL, KOKORO_VOICES, KOKORO_VOICES_URL, MODELS_DIR, load_settings
 
 SAMPLE_RATE = 24_000
@@ -267,18 +269,56 @@ LANGUAGE_VOICES = {
 }
 
 
+def persian_voices() -> list[dict]:
+    """Best first: local Ava and Chatterbox, then Azure (online), then the basic Piper voices."""
+    def note(engine: str) -> str:
+        return "" if localtts.installed(engine) else f" · installs {localtts.ENGINES[engine]['size']} first"
+
+    out = [{"id": "ava:ava", "label": f"Ava · natural, fast{note('ava')}", "language": "Persian", "engine": "ava",
+            "ready": localtts.installed("ava")}]
+    for stem, label in localtts.chatterbox_voices():
+        out.append({"id": f"chatterbox:{stem}", "label": f"{label} · Chatterbox, most natural{note('chatterbox')}",
+                    "language": "Persian", "engine": "chatterbox", "ready": localtts.installed("chatterbox")})
+    out += [{"id": f"azure:{vid}", "label": f"{name}, online (Azure key)", "language": "Persian", "engine": "azure",
+             "ready": azure_ready()}
+            for vid, name in AZURE_VOICES.items()]
+    out += [{"id": f"piper:{vid}", "label": f"{name} (offline, basic)", "language": "Persian", "engine": "piper", "ready": True}
+            for vid, (_, name) in PIPER_VOICES.items()]
+    return out
+
+
 def list_voices(language: str | None = None) -> list[dict]:
     """Voices for an episode language. With no language: every Kokoro voice."""
     if language == "Persian":
-        online = [{"id": f"azure:{vid}", "label": name, "language": "Persian"} for vid, name in AZURE_VOICES.items()]
-        offline = [{"id": f"piper:{vid}", "label": f"{name} (offline, basic)", "language": "Persian"} for vid, (_, name) in PIPER_VOICES.items()]
-        return online + offline
+        return persian_voices()
     voices = kokoro_voices()
     prefixes = LANGUAGE_VOICES.get(language or "")
     return [v for v in voices if v["id"][0] in prefixes] if prefixes else voices
 
 
+PERSIAN_PREFIXES = ("ava:", "chatterbox:", "piper:", "azure:")
+
+
+def is_persian_voice(voice: str) -> bool:
+    return voice.startswith(PERSIAN_PREFIXES)
+
+
+def takes_tone(voice: str) -> bool:
+    """Voices that act out the tone themselves (the rest get it through pace and loudness)."""
+    return voice.startswith(("azure:", "chatterbox:"))
+
+
 def speak(text: str, voice: str, speed: float = 1.0, tone: str | None = None) -> np.ndarray:
+    if voice.startswith("ava:"):
+        return localtts.say("ava", clean_for_speech(text), SAMPLE_RATE, speed=speed)
+    if voice.startswith("chatterbox:"):
+        ref = localtts.reference_path(voice.split(":", 1)[1])
+        pieces = []
+        # Chatterbox loses its way on long text, so speak a line in sentence-sized chunks.
+        for chunk in split_sentences(clean_for_speech(text), max_chars=220):
+            pieces.append(localtts.say("chatterbox", chunk, SAMPLE_RATE, speed=speed, tone=tone, ref=ref))
+            pieces.append(np.zeros(int(0.1 * SAMPLE_RATE), dtype=np.float32))
+        return np.concatenate(pieces) if pieces else np.zeros(1, dtype=np.float32)
     if voice.startswith("azure:"):
         return azure_say(text, voice.split(":", 1)[1], speed, tone)
     if voice.startswith("piper:"):
@@ -287,11 +327,14 @@ def speak(text: str, voice: str, speed: float = 1.0, tone: str | None = None) ->
 
 
 def ensure_ready(voice_ids, progress=None) -> None:
-    """Download whatever voice models these voices need, before recording starts."""
+    """Install or download whatever these voices need, before recording starts."""
     if any(v.startswith("azure:") for v in voice_ids) and not azure_ready():
         raise VoiceSetupError("To use Dilara or Farid, add your Azure Speech key and region in Settings.")
-    if any(not v.startswith(("piper:", "azure:")) for v in voice_ids) and not kokoro_ready():
+    if any(not is_persian_voice(v) for v in voice_ids) and not kokoro_ready():
         download_kokoro(progress)
+    for engine in ("ava", "chatterbox"):
+        if any(v.startswith(engine + ":") for v in voice_ids) and not localtts.installed(engine):
+            localtts.install(engine, progress)
     for v in voice_ids:
         if v.startswith("piper:") and not piper_ready(v.split(":", 1)[1]):
             download_piper(v.split(":", 1)[1], progress)
