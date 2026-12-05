@@ -1,5 +1,17 @@
 # Earful changelog
 
+## 0.7.0 (2026-12-05)
+
+**New**
+- **Listen while it's being made**: as soon as a few seconds are recorded, the episode's card in the sidebar shows **▶ Listen so far**. It plays what's ready in the player (voices only; music is added at the end), so you can decide early and press **Cancel** if it's not what you wanted.
+  - Click again to pick up the newest audio and carry on where you were. When you reach the end and more is ready, it keeps going by itself.
+  - If the episode finishes while you're listening, playback switches to the finished episode (with music) at the same spot.
+- **Version next to the logo** (e.g. "v0.7.0"), so you always know which version you're running.
+
+**Under the hood**
+- New `GET /preview/<job id>.wav` (token-protected like `/audio`), jobs report `recorded_sec`, and `/api/bootstrap` returns `version`.
+
+
 ## 0.6.0 (2026-12-05)
 
 **New: Gemini voices, the most expressive option (Persian and 100+ languages)**

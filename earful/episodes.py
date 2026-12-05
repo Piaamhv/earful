@@ -67,7 +67,7 @@ def encode(wav: Path) -> Path:
     return wav
 
 
-def render_audio(script: dict, req: dict, folder: Path, progress) -> Path:
+def render_audio(script: dict, req: dict, folder: Path, progress, on_audio=None) -> Path:
     hosts = {"A": req["hosts"][0], "B": req["hosts"][-1]}
     speed = float(req.get("speed", 1.0))
     lines = script["lines"]
@@ -84,7 +84,7 @@ def render_audio(script: dict, req: dict, folder: Path, progress) -> Path:
                 line["break_before"] = True
     try:
         windows = _record(lines, hosts, speed, wav_path, times, progress, music.BREAK_SEC.get(style, 5.0) if breaks_on else 0,
-                          language=req.get("language"))
+                          language=req.get("language"), on_audio=on_audio)
         if style:
             progress(0.97, f"Composing {music.MOODS[style]['label'].lower()} music for this episode…")
             voice, sr = sf.read(wav_path, dtype="float32")
@@ -113,8 +113,15 @@ def _pause_before(line: dict, prev: dict | None) -> float:
     return max(0.12, pause)
 
 
-def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0, language: str | None = None) -> list[tuple[float, float]]:
-    """Record every line into one WAV. Returns the music-break windows (start, end) in seconds."""
+def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0, language: str | None = None,
+            on_audio=None) -> list[tuple[float, float]]:
+    """Record every line into one WAV. Returns the music-break windows (start, end) in seconds.
+    on_audio(samples) receives the audio as it's made, so you can listen before the episode is finished."""
+    def write(samples):
+        out.write(samples)
+        if on_audio:
+            on_audio(samples)
+
     pos, prev, windows = 0, None, []
     with sf.SoundFile(wav_path, "w", samplerate=voices.SAMPLE_RATE, channels=1, subtype="PCM_16") as out:
         for i, line in enumerate(lines):
@@ -124,7 +131,7 @@ def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0
                 windows.append((round(start, 2), round(start + break_sec, 2)))
             else:
                 gap = np.zeros(int(_pause_before(line, prev) * voices.SAMPLE_RATE), dtype=np.float32)
-            out.write(gap)
+            write(gap)
             pos += len(gap)
             times.append(round(pos / voices.SAMPLE_RATE, 2))
             progress(0.47 + 0.5 * i / len(lines), f"Recording line {i + 1} of {len(lines)} ({hosts[line['speaker']]['name']})…")
@@ -138,7 +145,7 @@ def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0
             peak = float(np.max(np.abs(samples))) if samples.size else 0
             if peak > 0:
                 samples = samples * (loud / peak)  # even loudness, with a little life per tone
-            out.write(samples)
+            write(samples)
             pos += len(samples)
             prev = line
         out.write(np.zeros(int(0.5 * voices.SAMPLE_RATE), dtype=np.float32))
@@ -248,7 +255,7 @@ def start_job(req: dict, source_text: str, revoice_of: str | None = None) -> str
     job_id = uuid.uuid4().hex[:10]
     title = req.get("title") or (req.get("topic") or "New episode")[:80]
     JOBS[job_id] = {"id": job_id, "title": title, "progress": 0.0, "message": "Starting…", "done": False, "error": None,
-                    "episode": None, "cancel": False, "started": time.time()}
+                    "episode": None, "cancel": False, "started": time.time(), "recorded_sec": 0.0, "_audio": []}
     threading.Thread(target=_run_job, args=(job_id, req, source_text, revoice_of), daemon=True).start()
     return job_id
 
@@ -288,7 +295,11 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
         ACTIVE.add(folder.name)
         try:
             save_episode(folder, script, req, None, 0)  # keep the script even if recording fails
-            audio = render_audio(script, req, folder, progress)
+            def keep(samples):  # what's recorded so far, for "Listen so far"
+                job["_audio"].append((np.clip(samples, -1, 1) * 32767).astype("<i2"))
+                job["recorded_sec"] = round(job["recorded_sec"] + len(samples) / voices.SAMPLE_RATE, 1)
+
+            audio = render_audio(script, req, folder, progress, on_audio=keep)
             seconds = _duration(audio)
             job["episode"] = save_episode(folder, script, req, audio, seconds)
         finally:
@@ -301,7 +312,25 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
         job["error"] = str(exc) or exc.__class__.__name__
     finally:
         _WORK.release()
+        job["_audio"] = []  # free the memory; the finished episode has the real file
         job["done"] = True
+
+
+def preview_wav(job_id: str) -> bytes | None:
+    """The audio recorded so far for an episode still being made (voices only; music is added at the end)."""
+    import io
+
+    job = JOBS.get(job_id)
+    chunks = list(job.get("_audio") or []) if job else []
+    if not chunks:
+        return None
+    buf = io.BytesIO()
+    sf.write(buf, np.concatenate(chunks), voices.SAMPLE_RATE, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
+
+
+def public_job(job: dict) -> dict:
+    return {k: v for k, v in job.items() if k != "cancel" and not k.startswith("_")}
 
 
 def _duration(path: Path) -> float:

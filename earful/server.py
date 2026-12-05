@@ -5,7 +5,7 @@ import secrets
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from . import episodes, localtts, projects, voices
+from . import __version__, episodes, localtts, projects, voices
 from .config import PROVIDER_PRESETS, episodes_dir, load_settings, save_settings
 from .llm import LLM, LLMError
 from .sources import combine, text_from_file, text_from_url
@@ -24,7 +24,7 @@ def guard():
         abort(403)  # blocks DNS-rebinding tricks
     if request.path.startswith("/api/") and request.headers.get("X-Earful-Token") != TOKEN:
         abort(403)
-    if request.path.startswith("/audio/") and request.args.get("t") != TOKEN:
+    if request.path.startswith(("/audio/", "/preview/")) and request.args.get("t") != TOKEN:
         abort(403)
 
 
@@ -51,6 +51,7 @@ def bootstrap():
         styles=BUILTIN_STYLES + s.get("custom_styles", []),
         projects=projects.list_projects(s),
         kokoro_ready=voices.kokoro_ready(),
+        version=__version__,
     )
 
 
@@ -212,7 +213,7 @@ def revoice(episode_id):
 @app.get("/api/jobs")
 def all_jobs():
     """Episodes being made right now (and ones that just finished), so the sidebar can show them."""
-    return jsonify(jobs=[{k: v for k, v in j.items() if k != "cancel"} for j in episodes.JOBS.values()])
+    return jsonify(jobs=[episodes.public_job(j) for j in list(episodes.JOBS.values())])
 
 
 @app.post("/api/jobs/<job_id>/dismiss")
@@ -228,7 +229,16 @@ def job_status(job_id):
     job = episodes.JOBS.get(job_id)
     if not job:
         abort(404)
-    return jsonify({k: v for k, v in job.items() if k != "cancel"})
+    return jsonify(episodes.public_job(job))
+
+
+@app.get("/preview/<job_id>.wav")
+def job_preview(job_id):
+    """Listen to an episode while it's still being made (so you can cancel it early)."""
+    data = episodes.preview_wav(job_id)
+    if data is None:
+        abort(404)
+    return data, 200, {"Content-Type": "audio/wav", "Cache-Control": "no-store"}
 
 
 @app.post("/api/jobs/<job_id>/cancel")

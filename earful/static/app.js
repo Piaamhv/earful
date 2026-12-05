@@ -43,6 +43,7 @@ const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 async function boot() {
   const b = await api("/api/bootstrap");
   state.settings = b.settings; state.providers = b.providers; state.styles = b.styles; state.projects = b.projects || [];
+  $("app-version").textContent = b.version ? `v${b.version}` : "";
   setRate(+b.settings.playback_rate || 1);
   restoreForm();
   renderStyles();
@@ -322,6 +323,13 @@ async function onJobDone(j) {
   }
   await refreshLibrary();
   api(`/api/jobs/${j.id}/dismiss`, { method: "POST" }).then(() => { delete state.jobs[j.id]; renderJobs(); });
+  if (player.ep?.id === `preview-${j.id}`) {  // you were listening to it: carry on in the finished episode
+    const wasPlaying = !audio.paused;
+    const at = audio.currentTime + (j.episode.music_mood ? 4 : 0);  // the music intro comes first
+    const full = await api(`/api/episodes/${j.episode.id}`);
+    player.ep = null;
+    if (wasPlaying) playEpisode(full, at); else loadEpisode(full, at);
+  }
   const open = () => openEpisode(j.episode.id);
   if (audio.paused && state.view === "new") open(); // nothing playing and you're waiting: show it
   toast(`“${j.episode.title}” is ready 🎧`, 7000, { label: "Open", run: open });
@@ -335,13 +343,20 @@ function renderJobs() {
     const card = document.createElement("div");
     card.className = "job" + (j.error ? " failed" : "");
     const waiting = !j.done && j.progress === 0 && /Waiting/.test(j.message || "");
+    const listening = player.ep?.id === `preview-${j.id}` && !audio.paused;
+    const canListen = !j.done && !j.error && j.recorded_sec >= 3;
     card.innerHTML = `<div class="job-title" dir="auto">${escapeHtml(j.title)}</div>
       <div class="job-msg">${escapeHtml(j.error ? j.error : j.message)}</div>
       ${j.error ? "" : `<div class="bar"><div style="width:${Math.max(3, j.progress * 100)}%"></div></div>`}
+      ${canListen ? `<div class="job-actions"><button class="job-listen${listening ? " on" : ""}" title="Hear what's recorded so far (voices only; music is added at the end)">${listening ? "❚❚ Pause" : "▶ Listen so far"}</button><span class="job-listen-note">${fmtClock(j.recorded_sec)} ready</span></div>` : ""}
       <button class="link job-btn">${j.error ? "Dismiss" : waiting ? "Remove" : "Cancel"}</button>`;
+    card.querySelector(".job-listen")?.addEventListener("click", () => listenSoFar(j));
     card.querySelector(".job-btn").onclick = async () => {
       if (j.error) await api(`/api/jobs/${j.id}/dismiss`, { method: "POST" });
-      else await api(`/api/jobs/${j.id}/cancel`, { method: "POST" });
+      else {
+        await api(`/api/jobs/${j.id}/cancel`, { method: "POST" });
+        if (player.ep?.id === `preview-${j.id}`) stopPlayer();
+      }
       pollJobs();
     };
     if (!j.error && !waiting) card.querySelector(".job-msg").insertAdjacentHTML("afterbegin", `<span class="spin"></span>`);
@@ -614,6 +629,26 @@ function lineTimes(ep) {
   return chars.map((c) => { const t = (acc / sum) * total; acc += c; return t; });
 }
 
+// Listen to an episode while it's still being made. Each click picks up the newest audio and carries on
+// from where you were, so you can decide early whether to keep it or cancel it.
+function listenSoFar(job) {
+  const id = `preview-${job.id}`;
+  if (player.ep?.id === id && !audio.paused) { audio.pause(); renderJobs(); return; }
+  const resumeAt = player.ep?.id === id ? audio.currentTime : 0;
+  savePosition(true);
+  player.ep = { id, preview: true, jobId: job.id, title: job.title, hosts: [], lines: [], times: [] };
+  player.times = [];
+  audio.src = `/preview/${job.id}.wav?t=${TOKEN}&n=${Date.now()}`;
+  audio.playbackRate = state.rate || 1;
+  if (resumeAt) audio.addEventListener("loadedmetadata", () => { audio.currentTime = Math.min(resumeAt, Math.max(0, audio.duration - 0.5)); }, { once: true });
+  $("pl-title").textContent = job.title;
+  $("pl-sub").textContent = "Still being made · voices only, music comes at the end";
+  $("pl-cover").style.background = coverStyle(job.title);
+  $("pl-cover").textContent = initials(job.title);
+  $("player").classList.remove("hidden");
+  audio.play().then(renderJobs).catch((e) => toast(`Couldn't play: ${e.message}`));
+}
+
 function loadEpisode(ep, startAt) {
   if (player.ep?.id === ep.id) return;
   savePosition();
@@ -686,7 +721,7 @@ function highlightLine() {
 }
 
 function savePosition(force) {
-  if (!player.ep || !audio.duration) return;
+  if (!player.ep || player.ep.preview || !audio.duration) return;
   const now = Date.now();
   if (!force && now - player.lastSaved < 8000) return;
   player.lastSaved = now;
@@ -696,9 +731,14 @@ function savePosition(force) {
   api(`/api/episodes/${player.ep.id}/position`, { method: "POST", json: { seconds: pos } }).catch(() => {});
 }
 
-audio.addEventListener("play", syncPlayButtons);
-audio.addEventListener("pause", () => { syncPlayButtons(); savePosition(true); });
-audio.addEventListener("ended", () => { syncPlayButtons(); savePosition(true); });
+audio.addEventListener("play", () => { syncPlayButtons(); if (player.ep?.preview) renderJobs(); });
+audio.addEventListener("pause", () => { syncPlayButtons(); savePosition(true); if (player.ep?.preview) renderJobs(); });
+audio.addEventListener("ended", () => {
+  syncPlayButtons(); savePosition(true);
+  const job = player.ep?.preview && state.jobs[player.ep.jobId];
+  if (job && !job.done && job.recorded_sec > audio.duration + 2) listenSoFar(job);  // more is ready: keep going
+  else renderJobs();
+});
 audio.addEventListener("error", () => { if (player.ep) toast("Couldn't load this episode's audio file.", 6000); });
 audio.addEventListener("timeupdate", () => {
   const d = audio.duration || player.ep?.duration_sec || 0;
@@ -743,7 +783,7 @@ function setRate(r) {
   audio.playbackRate = r;
   $("pl-speed").textContent = `${r}×`;
 }
-$("pl-info").onclick = () => player.ep && openEpisode(player.ep.id);
+$("pl-info").onclick = () => player.ep && !player.ep.preview && openEpisode(player.ep.id);
 $("ep-play").onclick = () => {
   const ep = state.episode;
   if (player.ep?.id === ep.id) togglePlay(); else playEpisode(ep);

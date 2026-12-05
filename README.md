@@ -29,7 +29,7 @@ After that, open Earful from Launchpad or Spotlight like any app. You can delete
 | Length 3–40 min, speaking speed, 9 languages including Persian (Farsi) | Episode |
 | Music composed for each episode: "Match the style" picks a mood (lo-fi, ambient, cinematic, jazzy, news, playful…) and every episode gets its own melody, key and tempo. Quietly under the talking, as radio-style breaks, or both | Episode |
 | Projects: group episodes, with shared instructions and knowledge files, like Claude projects | Sidebar → Projects |
-| Keep listening while new episodes are made; they queue up in the sidebar | Sidebar |
+| Keep listening while new episodes are made; they queue up in the sidebar. Hear an episode while it's still being made ("Listen so far") and cancel early | Sidebar |
 | Feed it PDFs, web links, notes | Material |
 | Edit any line of the script and re-record (no AI cost) | Episode → Edit Script |
 | Play episodes inside the app: play/pause, −15s / +30s, seek, speed 0.8×–2× | Player bar at the bottom |
