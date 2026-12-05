@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import io
+import os
 import re
 import time
 
@@ -14,9 +15,10 @@ import numpy as np
 import requests
 import soundfile as sf
 
+from . import jobctl
 from .config import load_settings
 
-API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+API = os.environ.get("EARFUL_GEMINI_API", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
 MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]
 _working_model: str | None = None
 
@@ -121,12 +123,14 @@ def say(text: str, voice: str, target_sr: int, speed: float = 1.0, tone: str | N
     last = ""
     for model in models:
         for attempt in range(6):
+            jobctl.check()
             try:
                 r = requests.post(API.format(model=model), json=_body(model, text, voice, style),
-                                  headers={"x-goog-api-key": key}, timeout=120)
+                                  headers={"x-goog-api-key": key}, timeout=(10, 60))
             except requests.RequestException as exc:
                 last = f"Couldn't reach Google ({exc.__class__.__name__}). Check your internet connection."
-                time.sleep(2 * (attempt + 1))
+                jobctl.status(f"· can't reach Google, retrying ({attempt + 1}/6)…")
+                jobctl.wait(2 * (attempt + 1))
                 continue
             if r.status_code == 200:
                 for cand in r.json().get("candidates", []):
@@ -138,15 +142,16 @@ def say(text: str, voice: str, target_sr: int, speed: float = 1.0, tone: str | N
                             return np.concatenate([_resample(samples, sr, target_sr),
                                                    np.zeros(int(0.06 * target_sr), dtype=np.float32)])
                 last = "Gemini returned no audio for this line."
-                time.sleep(1.5)
+                jobctl.wait(1.5)
                 continue
             msg = _error_text(r)
             if r.status_code in (401, 403) or "API key" in msg:
                 raise GeminiVoiceError(f"Google didn't accept the Gemini key: {msg}")
             if r.status_code == 429 or r.status_code >= 500:  # busy or rate-limited: wait and retry
                 wait = float(r.headers.get("Retry-After") or 0) or min(60, 5 * 2 ** attempt)
-                last = f"Gemini is busy ({msg}). Retrying…"
-                time.sleep(wait)
+                last = f"Gemini is busy or over its limit: {msg}"
+                jobctl.status(f"· Gemini is busy or over its limit, retrying in {int(wait)} s ({attempt + 1}/6)…")
+                jobctl.wait(wait)
                 continue
             last = f"Gemini said: {msg}"
             break  # 400/404: try the next model

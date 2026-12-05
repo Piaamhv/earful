@@ -23,6 +23,7 @@ import numpy as np
 import requests
 import soundfile as sf
 
+from . import jobctl
 from .config import DATA_DIR
 
 ENGINES_DIR = DATA_DIR / "engines"
@@ -141,6 +142,7 @@ def install(name: str, progress=None) -> None:
     lock = _install_locks[name]
     waited = 0
     while not lock.acquire(timeout=2):  # an install is already running (e.g. started from Settings)
+        jobctl.check()
         waited += 2
         if progress:
             progress(STATUS[name].get("fraction", 0), f"Waiting for {spec['name']} to finish installing: {STATUS[name].get('message', '')}")
@@ -261,12 +263,20 @@ class _Worker:
             self._start()
             self.proc.stdin.write((json.dumps(job, ensure_ascii=False) + "\n").encode("utf-8"))
             self.proc.stdin.flush()
-            deadline = time.time() + timeout
+            started = time.time()
+            deadline = started + timeout
             while True:
                 try:
-                    line = self.replies.get(timeout=2)
+                    line = self.replies.get(timeout=1)
                     break
                 except queue.Empty:
+                    if jobctl.cancelled():  # Cancel pressed: stop the engine right away
+                        self.stop()
+                        raise jobctl.Cancelled()
+                    waited = int(time.time() - started)
+                    if waited >= 5:
+                        msg = self.status()
+                        jobctl.status(f"· {ENGINES[self.name]['name']} working {waited} s" + (f" ({msg[:60]})" if msg else "") + "…")
                     if on_wait:
                         on_wait(self.status())
                     if time.time() > deadline:

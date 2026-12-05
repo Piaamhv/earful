@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from . import music, voices
+from . import jobctl, music, voices
 from .config import episodes_dir, load_settings
 from .llm import LLM
 from .writer import write_script
@@ -135,6 +135,7 @@ def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0
             pos += len(gap)
             times.append(round(pos / voices.SAMPLE_RATE, 2))
             progress(0.47 + 0.5 * i / len(lines), f"Recording line {i + 1} of {len(lines)} ({hosts[line['speaker']]['name']})…")
+            jobctl.check()
             tone = line.get("tone", "neutral")
             pace, loud, _ = TONE_DELIVERY.get(tone, TONE_DELIVERY["neutral"])
             voice_id = hosts[line["speaker"]]["voice"]
@@ -247,8 +248,8 @@ JOBS: dict[str, dict] = {}
 _WORK = threading.Lock()  # one episode at a time; the next one waits its turn
 
 
-class Cancelled(Exception):
-    pass
+Cancelled = jobctl.Cancelled
+RUNNING: dict = {"id": None}  # the episode being made right now (the others wait their turn)
 
 
 def start_job(req: dict, source_text: str, revoice_of: str | None = None) -> str:
@@ -266,7 +267,10 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
     def progress(fraction: float, message: str) -> None:
         if job["cancel"]:
             raise Cancelled()
-        job["progress"], job["message"] = round(fraction, 3), message
+        job["progress"], job["message"], job["_base"] = round(fraction, 3), message, message
+
+    def detail(text: str) -> None:  # what a slow voice is doing, shown under the current step
+        job["message"] = f"{job.get('_base', '')} {text}".strip()
 
     try:
         if not _WORK.acquire(blocking=False):
@@ -276,6 +280,10 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
     except Cancelled:
         job["error"], job["done"] = "Cancelled.", True
         return
+    RUNNING["id"] = job_id
+    jobctl.start(detail)
+    if job["cancel"]:  # cancelled while it was waiting for the lock
+        jobctl.cancel()
     try:
         settings = load_settings()
         voices.ensure_ready([h["voice"] for h in req["hosts"]], lambda f, m: progress(0.01, m))
@@ -311,6 +319,8 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
         traceback.print_exc()
         job["error"] = str(exc) or exc.__class__.__name__
     finally:
+        jobctl.finish()
+        RUNNING["id"] = None
         _WORK.release()
         job["_audio"] = []  # free the memory; the finished episode has the real file
         job["done"] = True

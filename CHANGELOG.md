@@ -1,5 +1,13 @@
 # Earful changelog
 
+## 0.7.1 (2026-12-05)
+
+**Fixed**
+- **Cancel works at any moment.** Before, Cancel was only checked between lines, so an episode stuck on one line (a busy or rate-limited Gemini, or a slow or frozen local voice) couldn't be cancelled, and every new episode queued behind it. Now Cancel stops it within a second: it interrupts Gemini's retry waits and shuts down a local voice engine mid-line.
+- **A slow line no longer looks frozen.** The card shows what the voice is doing, e.g. "Gemini is busy or over its limit, retrying in 30 s (2/6)…" or "Chatterbox Persian working 40 s…".
+- Gemini voice requests now time out after 60 seconds instead of 120.
+
+
 ## 0.7.0 (2026-12-05)
 
 **New**

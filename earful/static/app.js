@@ -354,6 +354,8 @@ function renderJobs() {
     card.querySelector(".job-btn").onclick = async () => {
       if (j.error) await api(`/api/jobs/${j.id}/dismiss`, { method: "POST" });
       else {
+        card.querySelector(".job-btn").disabled = true;
+        card.querySelector(".job-msg").textContent = "Cancelling…";
         await api(`/api/jobs/${j.id}/cancel`, { method: "POST" });
         if (player.ep?.id === `preview-${j.id}`) stopPlayer();
       }

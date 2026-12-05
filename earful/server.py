@@ -243,8 +243,13 @@ def job_preview(job_id):
 
 @app.post("/api/jobs/<job_id>/cancel")
 def job_cancel(job_id):
-    if job_id in episodes.JOBS:
-        episodes.JOBS[job_id]["cancel"] = True
+    job = episodes.JOBS.get(job_id)
+    if job and not job["done"]:
+        job["cancel"] = True
+        job["message"] = "Cancelling…"
+        if episodes.RUNNING["id"] == job_id:  # stop it now, even in the middle of a slow voice
+            from . import jobctl
+            jobctl.cancel()
     return jsonify(ok=True)
 
 

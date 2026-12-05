@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 import requests
 
-from . import gemini_tts, localtts
+from . import gemini_tts, jobctl, localtts
 from .config import KOKORO_MODEL, KOKORO_MODEL_URL, KOKORO_VOICES, KOKORO_VOICES_URL, MODELS_DIR, load_settings
 
 SAMPLE_RATE = 24_000
@@ -247,12 +247,12 @@ def azure_say(text: str, vid: str, speed: float = 1.0, tone: str | None = None) 
         except requests.RequestException as exc:
             if attempt == 3:
                 raise VoiceSetupError(f"Couldn't reach Azure ({exc}). Check your internet connection.") from exc
-            time.sleep(2 * (attempt + 1))
+            jobctl.wait(2 * (attempt + 1))
             continue
         if r.status_code in (401, 403):
             raise VoiceSetupError("Azure didn't accept the key. Check the Azure Speech key and region in Settings.")
         if r.status_code == 429 or r.status_code >= 500:  # busy: wait and try again
-            time.sleep(2 * (attempt + 1))
+            jobctl.wait(2 * (attempt + 1))
             continue
         if r.status_code >= 400:
             raise VoiceSetupError(f"Azure said: HTTP {r.status_code} {r.text[:200]}")
@@ -326,6 +326,7 @@ def speak(text: str, voice: str, speed: float = 1.0, tone: str | None = None, la
         pieces = []
         # Chatterbox loses its way on long text, so speak a line in sentence-sized chunks.
         for chunk in split_sentences(clean_for_speech(text), max_chars=220):
+            jobctl.check()
             pieces.append(localtts.say("chatterbox", chunk, SAMPLE_RATE, speed=speed, tone=tone, ref=ref))
             pieces.append(np.zeros(int(0.1 * SAMPLE_RATE), dtype=np.float32))
         return np.concatenate(pieces) if pieces else np.zeros(1, dtype=np.float32)
