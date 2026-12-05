@@ -8,7 +8,7 @@
 
 1. **You** type a topic, and can add PDFs, links or notes.
 2. **An AI writer** (your choice: OpenAI, Claude, Gemini, OpenRouter, or Ollama on your Mac) plans the episode, then writes it section by section.
-3. **Voices** read the script: Kokoro (natural voices in 9 languages, on your Mac). For Persian: natural local voices Ava and Chatterbox Persian (both free and offline), plus optional Microsoft Azure voices (Dilara, Farid) and basic Piper voices.
+3. **Voices** read the script: Kokoro (natural voices in 9 languages, on your Mac), or Gemini voices (the most expressive: they act out every line, in Persian and 100+ languages, with your Gemini key). For Persian there are also local voices Ava and Chatterbox Persian (free, offline), optional Microsoft Azure voices and basic Piper voices.
 4. **You get** an MP3/M4A and a transcript in `~/Music/Earful`.
 
 ## Install (about 3 minutes)
@@ -27,7 +27,7 @@ After that, open Earful from Launchpad or Spotlight like any app. You can delete
 | Save your own style | "Save as my own style…" |
 | Solo or two hosts, names, voices matched to the language, preview with ▶ | Hosts |
 | Length 3–40 min, speaking speed, 9 languages including Persian (Farsi) | Episode |
-| Music (Off / Calm / Upbeat), generated on your Mac: quietly under the talking, as radio-style breaks between topics, or both | Episode |
+| Music composed for each episode: "Match the style" picks a mood (lo-fi, ambient, cinematic, jazzy, news, playful…) and every episode gets its own melody, key and tempo. Quietly under the talking, as radio-style breaks, or both | Episode |
 | Projects: group episodes, with shared instructions and knowledge files, like Claude projects | Sidebar → Projects |
 | Keep listening while new episodes are made; they queue up in the sidebar | Sidebar |
 | Feed it PDFs, web links, notes | Material |
@@ -53,6 +53,7 @@ Now nothing leaves your Mac. With 32 GB of RAM or more, try a bigger model like 
 
 - **Privacy:** your API key is saved in `~/Library/Application Support/Earful/settings.json`, readable only by your user account. Your material is sent only to the AI provider you picked.
 - **Logs:** `~/Library/Logs/Earful.log`
+- **Gemini voices** use Google's Gemini 3.8 Flash TTS with your Gemini API key (Settings → Gemini voices; the AI writer's Gemini key works too). Only the line being spoken is sent to Google. On the paid tier a 10-minute episode costs roughly $0.10–0.20.
 - **Local Persian voices** install the first time you use them (Settings → Persian voices on your Mac): **Ava** ([Ava-82M](https://huggingface.co/xmanii/Ava-82M), Apache-2.0, about 1.5 GB) and **Chatterbox Persian** (Chatterbox + [Gooya-Bozorg v1.5](https://huggingface.co/Reza2kn/Gooya-Bozorg-v1.5), about 5 GB). Gooya's weights are licensed CC BY-NC: fine for personal use, not for commercial episodes. Chatterbox can speak in any voice from a 5–15 second clip; only use voices you have permission to copy.
 - **Online Persian voices (optional)** need a free or paid Microsoft Azure "Speech" resource: paste its Key 1 and Region in Settings → Persian voices online. Only the lines being spoken are sent to Azure.
 - **Offline Persian voices** come from the [Piper voices collection](https://huggingface.co/rhasspy/piper-voices). Each one downloads (about 60 MB) the first time you use it. Check each voice's model card for its licence before sharing episodes commercially.

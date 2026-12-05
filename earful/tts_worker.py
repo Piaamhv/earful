@@ -14,10 +14,16 @@ import traceback
 ENGINE = sys.argv[1]
 MODEL_DIR = sys.argv[2] if len(sys.argv) > 2 else ""
 
-# Keep stdout for our replies: libraries that print go to the log instead.
+# Keep stdin/stdout for our own requests and replies. Libraries that print go to the log, and a
+# library that tries to read input (a prompt) gets "nothing" instead of eating our requests and hanging.
 _reply = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
+_requests = os.fdopen(os.dup(0), "r", encoding="utf-8")
 os.dup2(2, 1)
 sys.stdout = sys.stderr
+_null = os.open(os.devnull, os.O_RDONLY)
+os.dup2(_null, 0)
+sys.stdin = open(os.devnull, encoding="utf-8")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 
 import numpy as np  # noqa: E402
 import soundfile as sf  # noqa: E402
@@ -128,14 +134,16 @@ class ChatterboxEngine:
 
 def main():
     engine = None
-    for raw in sys.stdin:
+    for raw in _requests:
         raw = raw.strip()
         if not raw:
             continue
         try:
             job = json.loads(raw)
             if engine is None:
+                print("[earful] loading the voice model…", file=sys.stderr, flush=True)
                 engine = AvaEngine() if ENGINE == "ava" else ChatterboxEngine(MODEL_DIR)
+                print("[earful] voice model loaded", file=sys.stderr, flush=True)
             if job.get("warmup"):
                 _reply.write(json.dumps({"ok": True}) + "\n")
                 continue

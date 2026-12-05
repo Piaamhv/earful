@@ -1,5 +1,27 @@
 # Earful changelog
 
+## 0.6.0 (2026-12-05)
+
+**New: Gemini voices, the most expressive option (Persian and 100+ languages)**
+- Google's **Gemini 3.8 Flash TTS**, using the same Gemini API key as the AI writer (or one added under Settings → Gemini voices). 30 voices, e.g. Sulafat (warm), Puck (upbeat), Fenrir (excitable).
+- Every line is acted out: its tone becomes a direction ("excited and energetic, full of passion", "genuinely surprised", "thoughtful"…), and Persian lines ask for a natural Tehrani accent.
+- With a Gemini key, new Persian episodes default to two Gemini hosts. Gemini voices are also offered for every other language, after the free local ones.
+- Settings → Gemini voices: key field and a Test button. Falls back to older Gemini speech models automatically, and waits and retries when Google is busy.
+
+**New: music made for each podcast**
+- Music is now a menu: Off, **Match the style** (new default), Lo-fi, Ambient, Cinematic, Jazzy, News, Playful, Upbeat, Calm.
+- Each mood has its own instruments and groove: lo-fi electric piano with vinyl crackle, ambient pads and bells, cinematic strings with timpani, jazzy walking bass and brushes, a news pulse, playful marimba and claps.
+- "Match the style" picks the mood from the show's style (Storytelling → cinematic, Interview → jazzy, Quick briefing → news, Explain like I'm 12 → playful, Deep dive and lectures → ambient, others → lo-fi).
+- Every episode gets its own key, tempo, chord progression and melody (seeded from its title), so no two episodes sound the same. The chosen mood is saved as `music_mood` in episode.json.
+
+**Fixed**
+- Persian episodes could hang forever when queued behind others: if a local voice (Ava) was still installing or stuck, the job waited on it with no end, and every later episode waited too. Now:
+  - A job waiting for an install shows that install's progress, and gives up with a clear message instead of waiting forever.
+  - Local voice engines time out (45 min for the first model load, 10 min per line) and report their last message instead of hanging.
+  - The engine can no longer swallow Earful's requests if one of its libraries asks a question on the command line.
+  - Installs in Settings show live download progress from the engine.
+
+
 ## 0.5.0 (2026-12-04)
 
 **New: natural Persian voices that run on your Mac (no account, no key)**

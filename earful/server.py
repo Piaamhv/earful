@@ -38,6 +38,7 @@ def public_settings(s: dict) -> dict:
     out = {k: v for k, v in s.items() if k not in ("api_keys", "azure_key")}  # secrets never go to the page
     out["has_key"] = {p: bool(k) for p, k in keys.items()}
     out["has_azure_key"] = bool(s.get("azure_key"))
+    out["has_gemini_key"] = bool(keys.get("gemini"))
     return out
 
 
@@ -64,6 +65,8 @@ def update_settings():
         s["azure_key"] = data["azure_key"].strip()
     if data.get("api_key") is not None:  # only sent when you type a new one
         s.setdefault("api_keys", {})[s["provider"]] = data["api_key"].strip()
+    if data.get("gemini_key") is not None:  # the Gemini key for voices (same slot the AI writer uses)
+        s.setdefault("api_keys", {})["gemini"] = data["gemini_key"].strip()
     save_settings(s)
     return jsonify(settings=public_settings(s), styles=BUILTIN_STYLES + s.get("custom_styles", []))
 
@@ -86,6 +89,15 @@ def test_azure():
         return jsonify(ok=False, error=str(exc))
 
 
+@app.post("/api/test-gemini-voice")
+def test_gemini_voice():
+    try:
+        samples = voices.speak("سلام! صدای من را می‌شنوید؟", "gemini:Sulafat", 1.0, "excited", "Persian")
+        return jsonify(ok=True, seconds=round(len(samples) / voices.SAMPLE_RATE, 1))
+    except Exception as exc:
+        return jsonify(ok=False, error=str(exc))
+
+
 @app.get("/api/voices")
 def list_voices():
     return jsonify(voices=voices.list_voices(request.args.get("language")))
@@ -95,7 +107,7 @@ def list_voices():
 def preview_voice():
     data = request.get_json(force=True)
     name = data.get("name") or "your host"
-    persian = voices.is_persian_voice(str(data.get("voice", "")))
+    persian = voices.is_persian_voice(str(data.get("voice", ""))) or data.get("language") == "Persian"
     text = data.get("text") or (f"سلام، من {name} هستم. به ارفول خوش آمدید!" if persian else f"Hi, I'm {name}. Welcome to Earful!")
     engine = str(data.get("voice", "")).split(":", 1)[0]
     if engine in localtts.ENGINES and not localtts.installed(engine):
@@ -108,7 +120,8 @@ def preview_voice():
 
         import soundfile as sf
 
-        samples = voices.speak(text, data["voice"], float(data.get("speed", 1.0)))
+        samples = voices.speak(text, data["voice"], float(data.get("speed", 1.0)), "excited" if data["voice"].startswith("gemini:") else None,
+                               data.get("language"))
         buf = io.BytesIO()
         sf.write(buf, samples, voices.SAMPLE_RATE, format="WAV")
         return buf.getvalue(), 200, {"Content-Type": "audio/wav"}
@@ -191,6 +204,7 @@ def revoice(episode_id):
            "minutes": old.get("minutes_target", 10), "hosts": data.get("hosts") or old["hosts"], "lines": data["lines"],
            "speed": data.get("speed", 1.0), "language": old.get("language", "English"),
            "music": data.get("music", old.get("music", "off")), "music_use": old.get("music_use", "both"),
+           "style_instructions": old.get("style_instructions", ""),
            "project_id": old.get("project")}
     return jsonify(job=episodes.start_job(req, "", revoice_of=episode_id))
 

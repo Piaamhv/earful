@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 import requests
 
-from . import localtts
+from . import gemini_tts, localtts
 from .config import KOKORO_MODEL, KOKORO_MODEL_URL, KOKORO_VOICES, KOKORO_VOICES_URL, MODELS_DIR, load_settings
 
 SAMPLE_RATE = 24_000
@@ -270,7 +270,7 @@ LANGUAGE_VOICES = {
 
 
 def persian_voices() -> list[dict]:
-    """Best first: local Ava and Chatterbox, then Azure (online), then the basic Piper voices."""
+    """Best first: Gemini (most expressive) when there's a key, local Ava and Chatterbox, Azure, basic Piper."""
     def note(engine: str) -> str:
         return "" if localtts.installed(engine) else f" · installs {localtts.ENGINES[engine]['size']} first"
 
@@ -279,6 +279,8 @@ def persian_voices() -> list[dict]:
     for stem, label in localtts.chatterbox_voices():
         out.append({"id": f"chatterbox:{stem}", "label": f"{label} · Chatterbox, most natural{note('chatterbox')}",
                     "language": "Persian", "engine": "chatterbox", "ready": localtts.installed("chatterbox")})
+    gemini = gemini_tts.voices("Persian")
+    out = (gemini + out) if gemini_tts.ready() else (out + gemini)
     out += [{"id": f"azure:{vid}", "label": f"{name}, online (Azure key)", "language": "Persian", "engine": "azure",
              "ready": azure_ready()}
             for vid, name in AZURE_VOICES.items()]
@@ -293,22 +295,30 @@ def list_voices(language: str | None = None) -> list[dict]:
         return persian_voices()
     voices = kokoro_voices()
     prefixes = LANGUAGE_VOICES.get(language or "")
-    return [v for v in voices if v["id"][0] in prefixes] if prefixes else voices
+    local = [v for v in voices if v["id"][0] in prefixes] if prefixes else voices
+    return local + gemini_tts.voices(language)  # Gemini speaks every language, online
 
 
 PERSIAN_PREFIXES = ("ava:", "chatterbox:", "piper:", "azure:")
+ONLINE_PREFIXES = ("gemini:",)  # speak any language
 
 
 def is_persian_voice(voice: str) -> bool:
     return voice.startswith(PERSIAN_PREFIXES)
 
 
+def is_kokoro_voice(voice: str) -> bool:
+    return not voice.startswith(PERSIAN_PREFIXES + ONLINE_PREFIXES)
+
+
 def takes_tone(voice: str) -> bool:
     """Voices that act out the tone themselves (the rest get it through pace and loudness)."""
-    return voice.startswith(("azure:", "chatterbox:"))
+    return voice.startswith(("azure:", "chatterbox:", "gemini:"))
 
 
-def speak(text: str, voice: str, speed: float = 1.0, tone: str | None = None) -> np.ndarray:
+def speak(text: str, voice: str, speed: float = 1.0, tone: str | None = None, language: str | None = None) -> np.ndarray:
+    if voice.startswith("gemini:"):
+        return gemini_tts.say(clean_for_speech(text), voice.split(":", 1)[1], SAMPLE_RATE, speed=speed, tone=tone, language=language)
     if voice.startswith("ava:"):
         return localtts.say("ava", clean_for_speech(text), SAMPLE_RATE, speed=speed)
     if voice.startswith("chatterbox:"):
@@ -330,7 +340,9 @@ def ensure_ready(voice_ids, progress=None) -> None:
     """Install or download whatever these voices need, before recording starts."""
     if any(v.startswith("azure:") for v in voice_ids) and not azure_ready():
         raise VoiceSetupError("To use Dilara or Farid, add your Azure Speech key and region in Settings.")
-    if any(not is_persian_voice(v) for v in voice_ids) and not kokoro_ready():
+    if any(v.startswith("gemini:") for v in voice_ids) and not gemini_tts.ready():
+        raise VoiceSetupError("Gemini voices need a Google Gemini API key. Add it in Settings.")
+    if any(is_kokoro_voice(v) for v in voice_ids) and not kokoro_ready():
         download_kokoro(progress)
     for engine in ("ava", "chatterbox"):
         if any(v.startswith(engine + ":") for v in voice_ids) and not localtts.installed(engine):

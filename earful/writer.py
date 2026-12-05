@@ -49,7 +49,7 @@ SPOKEN_RULES = """Write for the EAR, not the page:
 
 
 def _breaks_on(req: dict) -> bool:
-    return req.get("music") in ("calm", "upbeat") and (req.get("music_use") or "both") in ("breaks", "both")
+    return (req.get("music") or "off") != "off" and (req.get("music_use") or "both") in ("breaks", "both")
 
 
 def write_outline(llm: LLM, req: dict, source_text: str) -> dict:

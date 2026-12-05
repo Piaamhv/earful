@@ -69,7 +69,13 @@
             </select>
           </div>
           <div class="row between"><span>Music</span>
-            <div class="segmented" id="music"><button data-m="off" class="on">Off</button><button data-m="calm">Calm</button><button data-m="upbeat">Upbeat</button></div>
+            <select id="music">
+              <option value="off">Off</option>
+              <option value="auto">Match the style (new music every episode)</option>
+              <option value="lofi">Lo-fi</option><option value="ambient">Ambient</option><option value="cinematic">Cinematic</option>
+              <option value="jazz">Jazzy</option><option value="news">News</option><option value="playful">Playful</option>
+              <option value="upbeat">Upbeat</option><option value="calm">Calm</option>
+            </select>
           </div>
           <div class="row between hidden" id="music-use-row"><span>Use music for</span>
             <div class="segmented" id="music-use"><button data-u="background">Background</button><button data-u="breaks">Breaks</button><button data-u="both" class="on">Both</button></div>
@@ -214,6 +220,15 @@
         <div class="row between"><span class="muted" id="s-test-out">Your key stays on this Mac.</span><button class="secondary" id="s-test">Test</button></div>
       </div>
       <p class="footnote">For a fully offline setup, install Ollama, run <code>ollama pull llama3.1:8b</code>, and pick “Ollama (local)”.</p>
+    </div>
+
+    <div class="group">
+      <div class="group-title">Gemini voices <span class="muted">most expressive · Persian and 100+ languages · online</span></div>
+      <div class="card">
+        <div class="row between"><span>Gemini key</span><input id="s-gem-key" type="password" placeholder="paste your Gemini API key"></div>
+        <div class="row between"><span class="muted" id="s-gem-out">Hosts act out every line: excitement, surprise, warmth.</span><button class="secondary" id="s-gem-test">Test</button></div>
+      </div>
+      <p class="footnote">Uses Google's Gemini 3.8 Flash TTS with the same key as the Gemini AI writer (get one free at aistudio.google.com). Only the line being spoken is sent to Google. Roughly $0.10–0.20 per 10-minute episode on the paid tier.</p>
     </div>
 
     <div class="group">

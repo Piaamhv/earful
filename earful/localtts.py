@@ -6,7 +6,11 @@ environment under Application Support/Earful/engines, installed the first time y
 from __future__ import annotations
 
 import atexit
+import collections
 import json
+import queue
+import re
+import time
 import os
 import shutil
 import subprocess
@@ -134,7 +138,15 @@ def install(name: str, progress=None) -> None:
         if progress:
             progress(frac, msg)
 
-    with _install_locks[name]:
+    lock = _install_locks[name]
+    waited = 0
+    while not lock.acquire(timeout=2):  # an install is already running (e.g. started from Settings)
+        waited += 2
+        if progress:
+            progress(STATUS[name].get("fraction", 0), f"Waiting for {spec['name']} to finish installing: {STATUS[name].get('message', '')}")
+        if waited > WARMUP_TIMEOUT + 30 * 60:
+            raise EngineNotReady(f"{spec['name']} is taking too long to install. Check Settings, or pick another voice.")
+    try:
         if installed(name):
             return
         try:
@@ -159,7 +171,7 @@ def install(name: str, progress=None) -> None:
                         shutil.copy(d / "model" / "samples" / f"{stem}.wav", target)
             # First run downloads Ava's model / loads Chatterbox: do it now so episodes start fast.
             report(0.92, f"Warming up {spec['name']} (first run downloads its model)…")
-            _worker(name).warmup()
+            _worker(name).warmup(on_wait=lambda msg: report(0.93, f"Warming up {spec['name']}: {msg or 'loading…'}"))
             (d / "ready").write_text(VERSION_TAG)
             STATUS[name].update(state="ready", fraction=1.0, message=f"{spec['name']} is ready.")
             if name == "chatterbox" or installed("ava"):
@@ -167,6 +179,8 @@ def install(name: str, progress=None) -> None:
         except Exception as exc:
             STATUS[name].update(state="error", message=str(exc))
             raise
+    finally:
+        lock.release()
 
 
 def install_in_background(name: str) -> None:
@@ -184,11 +198,26 @@ def _safe_install(name: str) -> None:
 
 
 # ---------------------------------------------------------------- workers
+WARMUP_TIMEOUT = 45 * 60  # first load can download a model; past this we give up and say why
+LINE_TIMEOUT = 10 * 60
+
+
 class _Worker:
+    """One engine process. Replies come back through a queue so we can time out instead of hanging,
+    and the engine's log output is kept so progress (and errors) can be shown in the app."""
+
     def __init__(self, name: str):
         self.name = name
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        self.replies: queue.Queue = queue.Queue()
+        self.log = collections.deque(maxlen=40)
+
+    def status(self) -> str:
+        for line in reversed(self.log):
+            if line.strip():
+                return line.strip()[-140:]
+        return ""
 
     def _start(self):
         if self.proc and self.proc.poll() is None:
@@ -196,32 +225,70 @@ class _Worker:
         python = python_of(self.name)
         if not python.exists():
             raise EngineNotReady(f"{ENGINES[self.name]['name']} isn't installed yet.")
-        env = dict(os.environ, PYTORCH_ENABLE_MPS_FALLBACK="1", TOKENIZERS_PARALLELISM="false")
+        env = dict(os.environ, PYTORCH_ENABLE_MPS_FALLBACK="1", TOKENIZERS_PARALLELISM="false", PYTHONUNBUFFERED="1")
+        self.replies = queue.Queue()
         self.proc = subprocess.Popen(
             [str(python), "-I", str(WORKER), self.name, str(folder(self.name) / "model")],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, text=True, encoding="utf-8", env=env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
         )
+        proc, replies = self.proc, self.replies
+        threading.Thread(target=self._read_replies, args=(proc, replies), daemon=True).start()
+        threading.Thread(target=self._read_log, args=(proc,), daemon=True).start()
 
-    def ask(self, job: dict) -> dict:
+    @staticmethod
+    def _read_replies(proc, replies):
+        for raw in proc.stdout:
+            replies.put(raw.decode("utf-8", "replace"))
+        replies.put(None)  # the process ended
+
+    def _read_log(self, proc):
+        buf = b""
+        while True:
+            chunk = proc.stderr.read1(4096) if hasattr(proc.stderr, "read1") else proc.stderr.read(4096)
+            if not chunk:
+                break
+            buf += chunk
+            parts = re.split(rb"[\r\n]", buf)  # progress bars redraw with \r
+            buf = parts.pop()
+            for p in parts:
+                line = p.decode("utf-8", "replace")
+                if line.strip():
+                    self.log.append(line)
+                    print(f"[{self.name}] {line}", file=sys.stderr)
+
+    def ask(self, job: dict, timeout: float = LINE_TIMEOUT, on_wait=None) -> dict:
         with self.lock:
             self._start()
-            self.proc.stdin.write(json.dumps(job, ensure_ascii=False) + "\n")
+            self.proc.stdin.write((json.dumps(job, ensure_ascii=False) + "\n").encode("utf-8"))
             self.proc.stdin.flush()
-            line = self.proc.stdout.readline()
-            if not line:
+            deadline = time.time() + timeout
+            while True:
+                try:
+                    line = self.replies.get(timeout=2)
+                    break
+                except queue.Empty:
+                    if on_wait:
+                        on_wait(self.status())
+                    if time.time() > deadline:
+                        detail = self.status()
+                        self.stop()
+                        raise EngineNotReady(f"{ENGINES[self.name]['name']} didn't answer in {max(1, round(timeout / 60))} minutes"
+                                             + (f" (last message: {detail})" if detail else "") + ". Try again, or pick another voice.")
+            if line is None:
+                detail = self.status()
                 self.proc = None
-                raise RuntimeError(f"{ENGINES[self.name]['name']} stopped unexpectedly. See ~/Library/Logs/Earful.log.")
+                raise EngineNotReady(f"{ENGINES[self.name]['name']} stopped unexpectedly" + (f": {detail}" if detail else "."))
             reply = json.loads(line)
             if not reply.get("ok"):
                 raise RuntimeError(f"{ENGINES[self.name]['name']}: {reply.get('error')}")
             return reply
 
-    def warmup(self):
-        self.ask({"warmup": True})
+    def warmup(self, on_wait=None):
+        self.ask({"warmup": True}, timeout=WARMUP_TIMEOUT, on_wait=on_wait)
 
     def stop(self):
         if self.proc and self.proc.poll() is None:
-            self.proc.terminate()
+            self.proc.kill()
         self.proc = None
 
 

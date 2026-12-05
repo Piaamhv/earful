@@ -64,7 +64,7 @@ function restoreForm() {
   if (last.speed) $("speed").value = last.speed;
   if (last.language) $("language").value = last.language;
   setMusicUse(last.music_use || "both");
-  setMusic(last.music || "off");
+  setMusic(last.music || "auto");
   syncSliders();
   document.querySelectorAll("#host-count button").forEach((b) => b.classList.toggle("on", +b.dataset.n === state.hostCount));
 }
@@ -76,8 +76,9 @@ function syncSliders() {
 $("minutes").oninput = $("speed").oninput = syncSliders;
 
 function setMusic(m) {
+  if (![...$("music").options].some((o) => o.value === m)) m = "auto";
   state.music = m;
-  document.querySelectorAll("#music button").forEach((b) => b.classList.toggle("on", b.dataset.m === m));
+  $("music").value = m;
   $("music-use-row").classList.toggle("hidden", m === "off");
   musicNote();
 }
@@ -92,10 +93,11 @@ function musicNote() {
     breaks: "Short music breaks between topics, like a radio show. Ask for specific breaks in “Anything else?”.",
     both: "Quiet music under the talking, plus music breaks between topics.",
   };
-  $("music-note").textContent = state.music === "off" ? "" : notes[state.musicUse];
+  const auto = state.music === "auto" ? " Each episode gets its own music, matched to its style." : "";
+  $("music-note").textContent = state.music === "off" ? "" : notes[state.musicUse] + auto;
   $("music-note").classList.toggle("hidden", state.music === "off");
 }
-document.querySelectorAll("#music button").forEach((b) => (b.onclick = () => setMusic(b.dataset.m)));
+$("music").onchange = () => setMusic($("music").value);
 document.querySelectorAll("#music-use button").forEach((b) => (b.onclick = () => setMusicUse(b.dataset.u)));
 
 // ------------------------------------------------------------ views
@@ -163,7 +165,8 @@ async function loadVoices() {
   let persian = null;
   if (language === "Persian") {
     const azure = ids.filter((id) => id.startsWith("azure:"));
-    if (state.settings.has_azure_key && azure.length) persian = [azure[0], azure[1] || azure[0]];
+    if (state.settings.has_gemini_key) persian = ["gemini:Sulafat", "gemini:Puck"];
+    else if (state.settings.has_azure_key && azure.length) persian = [azure[0], azure[1] || azure[0]];
     else if (ready("chatterbox:conversational")) persian = ["chatterbox:conversational", ids.includes("chatterbox:ava") ? "chatterbox:ava" : "ava:ava"];
     else persian = ["ava:ava", "piper:fa_IR-amir-medium"];
   }
@@ -174,8 +177,8 @@ async function loadVoices() {
 $("language").onchange = async () => {
   await loadVoices();
   renderHosts();
-  if ($("language").value === "Persian" && !state.voices.find((v) => v.id === "chatterbox:conversational")?.ready) {
-    toast("Persian uses Ava, a natural local voice. For two natural hosts with emotion, install Chatterbox in Settings.", 9000, { label: "Settings", run: openSettings });
+  if ($("language").value === "Persian" && !state.settings.has_gemini_key) {
+    toast("For the most natural, passionate Persian hosts, add your Gemini key under Gemini voices in Settings.", 9000, { label: "Settings", run: openSettings });
   }
 };
 
@@ -208,12 +211,16 @@ async function previewVoice(host, btn) {
   btn.classList.add("loading");
   if (host.voice.startsWith("piper:")) toast("Getting this Persian voice ready (the first time downloads it, about 60 MB)…", 6000);
   if (host.voice.startsWith("chatterbox:")) toast("Chatterbox is thinking… (it takes a little while)", 6000);
+  if (host.voice.startsWith("gemini:") && !state.settings.has_gemini_key) {
+    btn.classList.remove("loading");
+    return toast("Gemini voices need your Gemini key. Add it in Settings.", 7000, { label: "Settings", run: openSettings });
+  }
   if (host.voice.startsWith("azure:") && !state.settings.has_azure_key) {
     btn.classList.remove("loading");
     return toast("Dilara and Farid need your Azure key. Add it in Settings.", 7000, { label: "Settings", run: openSettings });
   }
   try {
-    const blob = await api("/api/preview-voice", { method: "POST", json: { voice: host.voice, name: host.name, speed: +$("speed").value } });
+    const blob = await api("/api/preview-voice", { method: "POST", json: { voice: host.voice, name: host.name, speed: +$("speed").value, language: $("language").value } });
     previewAudio?.pause();
     previewAudio = new Audio(URL.createObjectURL(blob));
     previewAudio.play();
@@ -782,6 +789,9 @@ function openSettings() {
   $("s-az-key").value = "";
   $("s-az-key").placeholder = s.has_azure_key ? "Saved ✓ (type to replace)" : "paste Key 1";
   $("s-az-out").textContent = "Used only for Persian voices Dilara and Farid.";
+  $("s-gem-key").value = "";
+  $("s-gem-key").placeholder = s.has_gemini_key ? "Saved ✓ (type to replace)" : "paste your Gemini API key";
+  $("s-gem-out").textContent = "Hosts act out every line: excitement, surprise, warmth.";
   $("settings").classList.remove("hidden");
   watchEngines();
 }
@@ -810,6 +820,8 @@ async function saveSettings() {
   };
   if ($("s-key").value.trim()) payload.api_key = $("s-key").value.trim();
   if ($("s-az-key").value.trim()) payload.azure_key = $("s-az-key").value.trim();
+  if ($("s-gem-key").value.trim()) payload.gemini_key = $("s-gem-key").value.trim();
+  const hadGemini = state.settings.has_gemini_key;
   const hadAzure = state.settings.has_azure_key;
   const folderChanged = payload.episodes_dir !== state.settings.episodes_dir;
   const r = await api("/api/settings", { method: "POST", json: payload });
@@ -817,7 +829,14 @@ async function saveSettings() {
   $("s-key").value = "";
   $("s-az-key").value = "";
   $("s-az-key").placeholder = state.settings.has_azure_key ? "Saved ✓ (type to replace)" : "paste Key 1";
+  $("s-gem-key").value = "";
+  $("s-gem-key").placeholder = state.settings.has_gemini_key ? "Saved ✓ (type to replace)" : "paste your Gemini API key";
   fillProvider(false);
+  if (!hadGemini && state.settings.has_gemini_key && $("language").value === "Persian") {
+    state.hosts.forEach((h) => { h.voice = ""; });
+    await loadVoices();
+    renderHosts();
+  }
   if (folderChanged) refreshLibrary();
   if (!hadAzure && state.settings.has_azure_key && $("language").value === "Persian") {
     state.hosts.forEach((h) => { if (h.voice.startsWith("piper:")) h.voice = ""; });
@@ -838,6 +857,13 @@ $("s-test").onclick = async () => {
   await saveSettings();
   const r = await api("/api/test-llm", { method: "POST" });
   $("s-test-out").textContent = r.ok ? `✓ Connected: “${r.reply.slice(0, 40)}”` : `✕ ${r.error.slice(0, 120)}`;
+};
+
+$("s-gem-test").onclick = async () => {
+  $("s-gem-out").textContent = "Testing…";
+  await saveSettings();
+  const r = await api("/api/test-gemini-voice", { method: "POST" });
+  $("s-gem-out").textContent = r.ok ? "✓ Gemini voices work." : `✕ ${r.error.slice(0, 160)}`;
 };
 
 $("s-az-test").onclick = async () => {

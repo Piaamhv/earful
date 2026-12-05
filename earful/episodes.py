@@ -73,20 +73,23 @@ def render_audio(script: dict, req: dict, folder: Path, progress) -> Path:
     lines = script["lines"]
     wav_path = folder / "episode.wav"
     times = []  # when each line starts, so the transcript can follow along
-    style = req.get("music") or "off"
+    style = music.resolve(req)  # the mood, e.g. "cinematic" (Auto picks one that fits the show's style)
+    script["music_mood"] = style
     use = req.get("music_use") or "both"  # "background", "breaks" or "both"
-    breaks_on = style in music.STYLES and use in ("breaks", "both")
+    breaks_on = bool(style) and use in ("breaks", "both")
     if breaks_on and not any(l.get("break_before") for l in lines):
         # The writer placed no breaks: put one at each change of topic.
         for prev, line in zip(lines, lines[1:]):
             if line.get("section") is not None and line.get("section") != prev.get("section"):
                 line["break_before"] = True
     try:
-        windows = _record(lines, hosts, speed, wav_path, times, progress, music.BREAK_SEC.get(style, 5.0) if breaks_on else 0)
-        if style in music.STYLES:
-            progress(0.97, "Adding the music…")
+        windows = _record(lines, hosts, speed, wav_path, times, progress, music.BREAK_SEC.get(style, 5.0) if breaks_on else 0,
+                          language=req.get("language"))
+        if style:
+            progress(0.97, f"Composing {music.MOODS[style]['label'].lower()} music for this episode…")
             voice, sr = sf.read(wav_path, dtype="float32")
-            mixed, offset = music.mix(voice, style, sr, bed=use in ("background", "both"), breaks=windows)
+            mixed, offset = music.mix(voice, style, sr, bed=use in ("background", "both"), breaks=windows,
+                                      seed=music.seed_for(script.get("title", "") + req.get("topic", "")))
             sf.write(wav_path, mixed, sr, subtype="PCM_16")
             times = [round(t + offset, 2) for t in times]
     except BaseException:
@@ -110,7 +113,7 @@ def _pause_before(line: dict, prev: dict | None) -> float:
     return max(0.12, pause)
 
 
-def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0) -> list[tuple[float, float]]:
+def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0, language: str | None = None) -> list[tuple[float, float]]:
     """Record every line into one WAV. Returns the music-break windows (start, end) in seconds."""
     pos, prev, windows = 0, None, []
     with sf.SoundFile(wav_path, "w", samplerate=voices.SAMPLE_RATE, channels=1, subtype="PCM_16") as out:
@@ -128,8 +131,8 @@ def _record(lines, hosts, speed, wav_path, times, progress, break_sec: float = 0
             tone = line.get("tone", "neutral")
             pace, loud, _ = TONE_DELIVERY.get(tone, TONE_DELIVERY["neutral"])
             voice_id = hosts[line["speaker"]]["voice"]
-            if voices.takes_tone(voice_id):  # Azure and Chatterbox act out the tone themselves
-                samples = voices.speak(line["text"], voice_id, speed, tone)
+            if voices.takes_tone(voice_id):  # Gemini, Azure and Chatterbox act out the tone themselves
+                samples = voices.speak(line["text"], voice_id, speed, tone, language)
             else:
                 samples = voices.speak(line["text"], voice_id, speed * pace)
             peak = float(np.max(np.abs(samples))) if samples.size else 0
@@ -156,11 +159,13 @@ def save_episode(folder: Path, script: dict, req: dict, audio: Path | None, seco
         "created": datetime.now().isoformat(timespec="seconds"),
         "topic": req.get("topic", ""),
         "style": req.get("style_name", ""),
+        "style_instructions": req.get("style_instructions", ""),
         "hosts": req["hosts"],
         "minutes_target": req["minutes"],
         "language": req.get("language", "English"),
         "music": req.get("music") or "off",
         "music_use": req.get("music_use") or "both",
+        "music_mood": script.get("music_mood"),
         "project": req.get("project_id") or None,
         "audio": audio.name if audio else None,
         "duration_sec": round(seconds),
