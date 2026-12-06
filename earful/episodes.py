@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from . import jobctl, music, voices
+from . import costs, jobctl, music, online_voices, voices
 from .config import episodes_dir, load_settings
 from .llm import LLM
 from .writer import write_script
@@ -159,7 +159,7 @@ def transcript_md(script: dict, req: dict) -> str:
     return f"# {script['title']}\n\n_{script.get('summary', '')}_\n\n{body}\n"
 
 
-def save_episode(folder: Path, script: dict, req: dict, audio: Path | None, seconds: float) -> dict:
+def save_episode(folder: Path, script: dict, req: dict, audio: Path | None, seconds: float, costs_runs: list | None = None) -> dict:
     meta = {
         "id": folder.name,
         "title": script["title"],
@@ -180,6 +180,7 @@ def save_episode(folder: Path, script: dict, req: dict, audio: Path | None, seco
         "lines": script["lines"],
         "times": script.get("times"),
         "outline": script.get("outline"),
+        "costs": costs_runs or [],  # what making it cost (see costs.py); videos add their own runs
     }
     (folder / "episode.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
     (folder / "transcript.md").write_text(transcript_md(script, req))
@@ -238,6 +239,14 @@ def get_episode(settings: dict, episode_id: str) -> dict | None:
         return None
 
 
+def add_cost(folder: Path, run: dict) -> None:
+    """Add a cost record (e.g. a video's AI pick) to an existing episode."""
+    path = folder / "episode.json"
+    meta = json.loads(path.read_text())
+    meta.setdefault("costs", []).append(run)
+    path.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+
+
 def busy() -> bool:
     return any(not j["done"] for j in JOBS.values())
 
@@ -282,6 +291,7 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
         return
     RUNNING["id"] = job_id
     jobctl.start(detail)
+    costs.begin()
     if job["cancel"]:  # cancelled while it was waiting for the lock
         jobctl.cancel()
     try:
@@ -309,7 +319,12 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
 
             audio = render_audio(script, req, folder, progress, on_audio=keep)
             seconds = _duration(audio)
-            job["episode"] = save_episode(folder, script, req, audio, seconds)
+            run = costs.summarize(costs.end(), "Re-recorded (voices only)" if revoice_of else "Made the episode")
+            local = sorted({voices.voice_label(h["voice"]) for h in req["hosts"] if not online_voices.is_online(h["voice"])})
+            for name in local:  # voices on your Mac: free, shown so the breakdown is complete
+                run["lines"].append({"kind": "voice", "service": name, "model": "", "calls": 0, "in": 0, "out": 0, "chars": 0,
+                                     "seconds": 0, "usd": 0.0, "unknown": False, "local": True})
+            job["episode"] = save_episode(folder, script, req, audio, seconds, costs_runs=[run])
         finally:
             ACTIVE.discard(folder.name)
         job["progress"], job["message"] = 1.0, "Done! Your episode is ready."
@@ -319,6 +334,7 @@ def _run_job(job_id: str, req: dict, source_text: str, revoice_of: str | None) -
         traceback.print_exc()
         job["error"] = str(exc) or exc.__class__.__name__
     finally:
+        costs.end()
         jobctl.finish()
         RUNNING["id"] = None
         _WORK.release()

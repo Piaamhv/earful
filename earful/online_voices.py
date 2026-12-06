@@ -13,7 +13,7 @@ from xml.sax.saxutils import escape
 import numpy as np
 import requests
 
-from . import gemini_tts, jobctl
+from . import costs, gemini_tts, jobctl
 from .config import load_settings
 from .connections import VOICE_SERVICES, usable_voice, voice_services
 
@@ -219,7 +219,12 @@ def speak(text: str, voice_id: str, speed: float = 1.0, tone: str | None = None,
             label = VOICE_SERVICES[svc["service"]]["label"]
             voice = want_voice if svc["service"] == want_service else stand_in(svc["service"], voice_id, language)
             try:
-                return ENGINES[svc["service"]](text, voice, svc, speed, tone, language)
+                gemini_tts.LAST_USAGE.clear()
+                samples = ENGINES[svc["service"]](text, voice, svc, speed, tone, language)
+                u = gemini_tts.LAST_USAGE if svc["service"] == "gemini" else {}
+                costs.voice(svc["service"], label, u.get("model") or svc.get("model") or VOICE_SERVICES[svc["service"]]["model"],
+                            chars=len(text), seconds=len(samples) / SAMPLE_RATE, tokens_in=u.get("tokens_in"), tokens_out=u.get("tokens_out"))
+                return samples
             except ServiceError as exc:
                 any_busy, wait = any_busy or exc.busy, max(wait, exc.wait)
                 name = f"{i + 1} ({label})" if len(services) > 1 else label

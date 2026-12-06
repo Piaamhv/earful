@@ -6,7 +6,7 @@ import re
 
 import requests
 
-from . import jobctl
+from . import costs, jobctl
 from .config import PROVIDER_PRESETS
 from .connections import usable_writer, writers
 
@@ -86,6 +86,8 @@ class LLM:
             "max_tokens": max_tokens,
         }
         free = PROVIDER_PRESETS[conn["provider"]].get("free")
+        if conn["provider"].startswith("openrouter"):
+            body["usage"] = {"include": True}  # OpenRouter then reports the exact cost of the call
         if free and conn["model"] != FREE_ROUTER:
             # A chosen free model can be busy or retired: let OpenRouter fall back to any other free model.
             body["models"] = [conn["model"], FREE_ROUTER]
@@ -97,7 +99,12 @@ class LLM:
                                f"a day, 20 a minute). ({r.text[:200]})", 429)
             raise LLMError(f"HTTP {r.status_code} from {base}: {r.text[:400]}", r.status_code)
         try:
-            return r.json()["choices"][0]["message"]["content"] or ""
+            data = r.json()
+            text = data["choices"][0]["message"]["content"] or ""
+            usage = data.get("usage") or {}
+            costs.writer(conn["provider"], _label(conn), data.get("model") or conn["model"], usage.get("prompt_tokens", 0),
+                         usage.get("completion_tokens", 0), usage.get("cost") if conn["provider"].startswith("openrouter") else None)
+            return text
         except (KeyError, IndexError, ValueError) as exc:
             raise LLMError(f"Unexpected answer from the LLM: {r.text[:400]}", 502) from exc
 
@@ -118,6 +125,8 @@ class LLM:
         if r.status_code >= 400:
             raise LLMError(f"HTTP {r.status_code} from Anthropic: {r.text[:400]}", r.status_code)
         data = r.json()
+        usage = data.get("usage") or {}
+        costs.writer(conn["provider"], _label(conn), conn["model"], usage.get("input_tokens", 0), usage.get("output_tokens", 0))
         return "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
 
     def chat_json(self, system: str, user: str, max_tokens: int = 4096) -> dict:

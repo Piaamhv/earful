@@ -250,6 +250,14 @@ def is_persian_voice(voice: str) -> bool:
     return voice.startswith(PERSIAN_PREFIXES) or voice.startswith("azure:fa-IR")
 
 
+def voice_label(voice: str) -> str:
+    """Which engine speaks a voice, in words, for the cost overview."""
+    for prefix, name in (("ava:", "Ava"), ("chatterbox:", "Chatterbox Persian"), ("piper:", "Piper")):
+        if voice.startswith(prefix):
+            return f"{name} voice on your Mac"
+    return "Kokoro voice on your Mac" if is_kokoro_voice(voice) else voice.split(":", 1)[0]
+
+
 def is_kokoro_voice(voice: str) -> bool:
     return not voice.startswith(PERSIAN_PREFIXES) and not online_voices.is_online(voice)
 

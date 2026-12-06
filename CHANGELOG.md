@@ -1,5 +1,26 @@
 # Earful changelog
 
+## 0.10.0 (2026-12-06)
+
+**New: videos (Reels, TikTok, Shorts, YouTube, square posts)**
+- New **Videos** section in the sidebar, and a **Make video** button on every episode.
+- Formats: **Reel / TikTok / Shorts (9:16)**, **YouTube (16:9)** and **square post (1:1)**, in full HD.
+- Each video shows the episode's colours and title, sound bars that move with the voices, the speaker's name, and **big captions that light up word by word** as they're spoken. Persian captions run right to left with joined letters. Captions can be turned off.
+- Clip: the **best 30, 60 or 90 seconds** (your AI writer reads the transcript and picks the most gripping moment, and the video shows why), the first minute, or the whole episode. Clips end at a natural break.
+- Videos are made on your Mac (about 3× faster than real time) and follow along in the sidebar like episodes, with Cancel. Watch them in the app, show them in Finder, or delete them. They're saved in the episode's folder under videos/.
+
+**New: what each episode cost**
+- The episode page has a **Cost** row (≈ $0.04, say). Tap it for the breakdown: each AI writer and voice service, with tokens, characters, spoken time and price.
+- Prices come from the providers' public list prices (checked 2026-12-06). OpenRouter reports its exact cost; local voices and Ollama are free. Free tiers, credits and plan allowances aren't counted, so it's an estimate. A video's "best moment" pick adds its own small line.
+
+**New: styles set the rest for you**
+- Picking a style sets **length, number of hosts, music mood, how the music is used and speaking speed** to suit it, e.g. Storytelling: 15 min, cinematic music, 0.95×; Quick briefing: 5 min solo with news-style breaks. A note says what changed; you can still change anything.
+- "Save as my own style" now remembers your current length, hosts, music and speed too.
+
+**Fixed**
+- The first episode you make after opening Earful now opens by itself when it's ready.
+
+
 ## 0.9.0 (2026-12-06)
 
 **New: backups that can be a different provider**

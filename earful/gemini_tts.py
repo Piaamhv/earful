@@ -54,6 +54,9 @@ class GeminiVoiceError(RuntimeError):
     pass
 
 
+LAST_USAGE: dict = {}  # tokens of the last line, for the cost overview
+
+
 def api_keys(settings: dict | None = None) -> list[str]:
     """Keys of your Gemini voice services, in the order they're tried."""
     from .connections import usable_voice, voice_services
@@ -137,6 +140,8 @@ def say_once(text: str, voice: str, key: str, target_sr: int, speed: float = 1.0
                 raise ServiceError("Gemini returned no audio for this line", busy=True)
             if not model:
                 _working_model = m
+            meta = (r.json() or {}).get("usageMetadata") or {}
+            LAST_USAGE.update(model=m, tokens_in=meta.get("promptTokenCount"), tokens_out=meta.get("candidatesTokenCount"))
             samples, sr = audio
             return np.concatenate([_resample(samples, sr, target_sr), np.zeros(int(0.06 * target_sr), dtype=np.float32)])
         msg = _error_text(r)

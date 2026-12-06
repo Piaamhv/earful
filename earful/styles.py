@@ -1,8 +1,12 @@
-"""Built-in podcast styles. You can add your own in the app; they're saved in settings."""
+"""Built-in podcast styles. You can add your own in the app; they're saved in settings.
+
+"recommend" is what picking the style sets in the app: length (minutes), number of hosts, music mood,
+how the music is used and speaking speed. Custom styles remember the settings they were saved with."""
 
 BUILTIN_STYLES = [
     {
         "id": "educational",
+        "recommend": {"minutes": 12, "hosts": 2, "music": "lofi", "music_use": "both", "speed": 1.0},
         "name": "Educational: curious friends",
         "hosts": 2,
         "instructions": (
@@ -15,6 +19,7 @@ BUILTIN_STYLES = [
     },
     {
         "id": "eli5",
+        "recommend": {"minutes": 8, "hosts": 2, "music": "playful", "music_use": "both", "speed": 0.95},
         "name": "Explain like I'm 12",
         "hosts": 2,
         "instructions": (
@@ -25,6 +30,7 @@ BUILTIN_STYLES = [
     },
     {
         "id": "deepdive",
+        "recommend": {"minutes": 25, "hosts": 2, "music": "ambient", "music_use": "background", "speed": 1.0},
         "name": "Deep dive",
         "hosts": 2,
         "instructions": (
@@ -35,6 +41,7 @@ BUILTIN_STYLES = [
     },
     {
         "id": "story",
+        "recommend": {"minutes": 15, "hosts": 2, "music": "cinematic", "music_use": "both", "speed": 0.95},
         "name": "Storytelling",
         "hosts": 2,
         "instructions": (
@@ -44,6 +51,7 @@ BUILTIN_STYLES = [
     },
     {
         "id": "interview",
+        "recommend": {"minutes": 20, "hosts": 2, "music": "jazz", "music_use": "breaks", "speed": 1.0},
         "name": "Interview with an expert",
         "hosts": 2,
         "instructions": (
@@ -53,6 +61,7 @@ BUILTIN_STYLES = [
     },
     {
         "id": "briefing",
+        "recommend": {"minutes": 5, "hosts": 1, "music": "news", "music_use": "breaks", "speed": 1.1},
         "name": "Quick briefing",
         "hosts": 1,
         "instructions": (
@@ -62,6 +71,7 @@ BUILTIN_STYLES = [
     },
     {
         "id": "lecture",
+        "recommend": {"minutes": 15, "hosts": 1, "music": "calm", "music_use": "background", "speed": 1.0},
         "name": "Solo lecture",
         "hosts": 1,
         "instructions": (

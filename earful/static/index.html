@@ -11,6 +11,7 @@
   <aside class="sidebar">
     <div class="brand"><span class="logo" aria-hidden="true"></span>Earful<span class="version" id="app-version" title="Earful version"></span></div>
     <button class="nav-item active" id="nav-new"><span class="plus">+</span> New Episode</button>
+    <button class="nav-item" id="nav-videos"><span class="plus">▶</span> Videos</button>
     <div id="jobs" class="jobs"></div>
     <div class="side-scroll">
       <div class="nav-label row-label">Projects <button class="mini-add" id="new-project" title="New project">+</button></div>
@@ -35,6 +36,7 @@
         <div class="group-title">Style</div>
         <div class="card">
           <div id="styles" class="chips"></div>
+          <p class="row-note style-note hidden" id="style-note"></p>
           <div class="row">
             <textarea id="extra" rows="2" placeholder="Anything else? e.g. “use cooking analogies”, “I'm a software developer”, “no maths”"></textarea>
           </div>
@@ -113,6 +115,7 @@
           <p class="sub" id="ep-summary" dir="auto"></p>
           <div class="ep-actions">
             <button class="primary small play-btn" id="ep-play"><span class="ic"></span><span class="lbl">Play</span></button>
+            <button class="secondary" id="ep-video">Make video</button>
             <button class="secondary" id="ep-reveal">Show in Finder</button>
             <button class="secondary" id="ep-edit">Edit Script</button>
             <button class="secondary danger" id="ep-delete">Delete</button>
@@ -120,12 +123,24 @@
           <label class="ep-project"><span>Project</span><select id="ep-project"></select></label>
         </div>
       </header>
+      <details class="cost" id="ep-cost"></details>
       <p class="no-audio hidden" id="ep-noaudio">This episode has no audio yet. Use “Edit Script” → “Re-record” to make it.</p>
       <div class="edit-bar hidden" id="edit-bar">
         <span>Edit any line, then re-record. No AI call needed.</span>
         <span><button class="link" id="edit-cancel">Cancel</button> <button class="primary small" id="edit-save">Re-record</button></span>
       </div>
+      <div class="ep-videos hidden" id="ep-videos-wrap"><div class="group-title">Videos</div><div class="video-grid" id="ep-videos"></div></div>
       <div class="transcript" id="ep-transcript"></div>
+    </section>
+
+    <!-- Videos -->
+    <section id="view-videos" class="view hidden">
+      <header class="hero">
+        <h1>Videos</h1>
+        <p class="sub">Turn an episode into a Reel, TikTok or YouTube Short, a YouTube video or a square post: moving sound bars and captions that light up word by word.</p>
+      </header>
+      <div class="pj-actions"><button class="primary small" id="vid-new">+ New video</button></div>
+      <div class="video-grid" id="videos"></div>
     </section>
 
     <!-- Project -->
@@ -201,6 +216,41 @@
       <div class="row"><input id="np-desc" dir="auto" placeholder="Description (optional)"></div>
     </div>
     <div class="sheet-buttons"><button class="link" id="np-cancel">Cancel</button><button class="primary small" id="np-create">Create project</button></div>
+  </div>
+</div>
+
+<!-- Make a video -->
+<div class="overlay hidden" id="video-sheet">
+  <div class="sheet small-sheet left video-sheet">
+    <h2>Make a video</h2>
+    <p class="sub">From one of your episodes. It's made on your Mac.</p>
+    <div class="card form-card">
+      <div class="row between"><span>Episode</span><select id="vs-episode"></select></div>
+    </div>
+    <div class="group-title vs-title">Format</div>
+    <div class="formats" id="vs-formats"></div>
+    <div class="card form-card">
+      <div class="row between"><span>Clip</span>
+        <select id="vs-clip">
+          <option value="best30">Best 30 seconds (AI picks)</option>
+          <option value="best60" selected>Best 60 seconds (AI picks)</option>
+          <option value="best90">Best 90 seconds (AI picks)</option>
+          <option value="start60">First 60 seconds</option>
+          <option value="full">Whole episode</option>
+        </select>
+      </div>
+      <div class="row between"><span>Captions</span><label class="switch"><input type="checkbox" id="vs-captions" checked><i></i></label></div>
+    </div>
+    <p class="footnote" id="vs-note"></p>
+    <div class="sheet-buttons"><button class="link" id="vs-cancel">Cancel</button><button class="primary small" id="vs-create">Make video</button></div>
+  </div>
+</div>
+
+<!-- Watch a video -->
+<div class="overlay hidden" id="video-player">
+  <div class="watch">
+    <video id="watch-video" controls playsinline></video>
+    <div class="watch-bar"><span id="watch-title"></span><span><button class="secondary" id="watch-reveal">Show in Finder</button> <button class="link" id="watch-close">Close</button></span></div>
   </div>
 </div>
 

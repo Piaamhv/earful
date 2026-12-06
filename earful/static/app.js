@@ -42,6 +42,7 @@ const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 // ------------------------------------------------------------ start up
 async function boot() {
   const b = await api("/api/bootstrap");
+  state.videoFormats = b.video_formats || {};
   state.settings = b.settings; state.providers = b.providers; state.voiceServices = b.voice_services || {}; state.styles = b.styles; state.projects = b.projects || [];
   $("app-version").textContent = b.version ? `v${b.version}` : "";
   setRate(+b.settings.playback_rate || 1);
@@ -101,7 +102,8 @@ document.querySelectorAll("#music-use button").forEach((b) => (b.onclick = () =>
 
 // ------------------------------------------------------------ views
 function showView(name) {
-  for (const v of ["new", "episode", "project"]) $(`view-${v}`).classList.toggle("hidden", v !== name);
+  for (const v of ["new", "episode", "project", "videos"]) $(`view-${v}`).classList.toggle("hidden", v !== name);
+  $("nav-videos").classList.toggle("active", name === "videos");
   state.view = name;
   $("nav-new").classList.toggle("active", name === "new");
   document.querySelectorAll("#library .nav-item").forEach((b) => b.classList.toggle("active", name === "episode" && b.dataset.id === state.episode?.id));
@@ -127,11 +129,31 @@ function renderStyles() {
     b.title = s.instructions;
     b.onclick = () => {
       state.styleId = s.id;
-      if (s.hosts) setHostCount(s.hosts);
+      applyRecommended(s);
       renderStyles();
     };
     box.appendChild(b);
   }
+}
+
+// Picking a style sets the rest of the form to what suits it (you can still change anything).
+const MOOD_NAMES = { lofi: "lo-fi", ambient: "ambient", cinematic: "cinematic", jazz: "jazzy", news: "news", playful: "playful", upbeat: "upbeat", calm: "calm", auto: "matched", off: "no" };
+function applyRecommended(style) {
+  const r = style.recommend;
+  if (!r) {
+    if (style.hosts) setHostCount(style.hosts);
+    $("style-note").classList.add("hidden");
+    return;
+  }
+  if (r.hosts) setHostCount(r.hosts);
+  if (r.minutes) $("minutes").value = r.minutes;
+  if (r.speed) $("speed").value = r.speed;
+  if (r.music) setMusic(r.music);
+  if (r.music_use) setMusicUse(r.music_use);
+  syncSliders();
+  const music = r.music === "off" ? "no music" : `${MOOD_NAMES[r.music] || r.music} music${r.music_use ? ` (${r.music_use === "both" ? "background + breaks" : r.music_use})` : ""}`;
+  $("style-note").innerHTML = `<b>Set for ${escapeHtml(style.name)}:</b> ${r.minutes} min · ${r.hosts === 1 ? "solo" : "two hosts"} · ${music} · ${(+r.speed).toFixed(2).replace(/0$/, "")}× speed. Change anything you like.`;
+  $("style-note").classList.remove("hidden");
 }
 
 $("save-style").onclick = async () => {
@@ -143,12 +165,13 @@ $("save-style").onclick = async () => {
     [base?.instructions, $("extra").value].filter(Boolean).join(" ")
   );
   if (!instructions) return;
-  const custom = [...(state.settings.custom_styles || []), { id: "custom-" + Date.now(), name, hosts: state.hostCount, instructions }];
+  const recommend = { minutes: +$("minutes").value, hosts: state.hostCount, music: state.music, music_use: state.musicUse, speed: +$("speed").value };
+  const custom = [...(state.settings.custom_styles || []), { id: "custom-" + Date.now(), name, hosts: state.hostCount, instructions, recommend }];
   const r = await api("/api/settings", { method: "POST", json: { custom_styles: custom } });
   state.settings = r.settings; state.styles = r.styles;
   state.styleId = custom[custom.length - 1].id;
   renderStyles();
-  toast(`Saved “${name}”`);
+  toast(`Saved “${name}”, with your current length, hosts, music and speed.`);
 };
 
 // ------------------------------------------------------------ hosts & voices (matched to the language)
@@ -311,6 +334,14 @@ async function pollJobs() {
 }
 
 async function onJobDone(j) {
+  if (j.kind === "video" && !j.error) {
+    api(`/api/jobs/${j.id}/dismiss`, { method: "POST" }).then(() => { delete state.jobs[j.id]; renderJobs(); });
+    const v = { ...j.video, episode_id: j.episode.id, episode_title: j.episode.title };
+    if (state.view === "videos") renderVideos();
+    if (state.view === "episode" && state.episode?.id === v.episode_id) openEpisode(v.episode_id);
+    toast(`Your video of “${j.episode.title}” is ready 🎬`, 8000, { label: "Watch", run: () => watchVideo(v) });
+    return;
+  }
   if (j.error) {
     if (j.error !== "Cancelled.") toast(`Couldn't make “${j.title}”: ${j.error}`, 9000);
     else api(`/api/jobs/${j.id}/dismiss`, { method: "POST" });
@@ -326,7 +357,7 @@ async function onJobDone(j) {
     if (wasPlaying) playEpisode(full, at); else loadEpisode(full, at);
   }
   const open = () => openEpisode(j.episode.id);
-  if (audio.paused && state.view === "new") open(); // nothing playing and you're waiting: show it
+  if (audio.paused && (!state.view || state.view === "new")) open(); // nothing playing and you're waiting: show it
   toast(`“${j.episode.title}” is ready 🎧`, 7000, { label: "Open", run: open });
 }
 
@@ -530,6 +561,34 @@ function renderProjectEpisodes() {
 }
 
 // ------------------------------------------------------------ episode page
+// ------------------------------------------------------------ what an episode cost (estimate, see costs.py)
+const usd = (v) => (v === 0 ? "free" : v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
+const num = (n) => Math.round(n).toLocaleString();
+function renderCost(ep) {
+  const box = $("ep-cost");
+  const runs = ep.costs || [];
+  if (!runs.length) {
+    box.innerHTML = `<summary><span>Cost</span><span class="muted">not tracked for episodes made before Earful 0.10</span></summary>`;
+    return;
+  }
+  const total = runs.reduce((a, r) => a + (r.total_usd || 0), 0);
+  const unknown = runs.some((r) => !r.complete);
+  const rows = runs.map((r) => {
+    const lines = r.lines.map((l) => {
+      const what = l.kind === "writer" ? "Writing" : "Voices";
+      const name = l.model && !l.local ? `${escapeHtml(l.service)} <span class="muted">${escapeHtml(l.model)}</span>` : escapeHtml(l.service);
+      let amount = "";
+      if (l.kind === "writer") amount = `${l.calls} call${l.calls === 1 ? "" : "s"} · ${num(l.in)} in / ${num(l.out)} out tokens`;
+      else if (!l.local) amount = `${l.calls} line${l.calls === 1 ? "" : "s"} · ${l.seconds < 90 ? Math.round(l.seconds) + " s" : Math.round(l.seconds / 60) + " min"} · ${num(l.chars)} characters`;
+      const price = l.unknown ? `<span class="muted">price unknown</span>` : usd(l.usd);
+      return `<div class="cost-line"><span class="cost-what">${what}</span><span class="cost-name">${name}<small>${amount}</small></span><span class="cost-usd">${price}</span></div>`;
+    }).join("");
+    return `<div class="cost-run"><div class="cost-run-head"><span>${escapeHtml(r.what)}</span><span>${usd(r.total_usd)}</span></div>${lines || '<div class="cost-line muted">Nothing paid: everything ran on your Mac.</div>'}</div>`;
+  }).join("");
+  box.innerHTML = `<summary><span>Cost</span><b>${total === 0 && !unknown ? "free" : "≈ " + usd(total)}${unknown ? "+" : ""}</b><span class="muted">estimate · tap for details</span></summary>
+    ${rows}<p class="footnote">Estimated from public list prices (checked ${escapeHtml(runs[0].prices_checked || "")}). Free tiers, credits and plan allowances aren't counted${unknown ? "; “+” means one model's price isn't known to Earful" : ""}.</p>`;
+}
+
 async function openEpisode(id) {
   const ep = await api(`/api/episodes/${id}`);
   state.episode = ep;
@@ -542,6 +601,11 @@ async function openEpisode(id) {
   $("ep-cover").textContent = initials(ep.title);
   $("ep-play").classList.toggle("hidden", !ep.audio);
   $("ep-noaudio").classList.toggle("hidden", !!ep.audio);
+  $("ep-video").classList.toggle("hidden", !ep.audio);
+  renderCost(ep);
+  const vids = (ep.videos || []).map((v) => ({ ...v, episode_id: ep.id, episode_title: ep.title })).reverse();
+  $("ep-videos-wrap").classList.toggle("hidden", !vids.length);
+  fillVideoGrid($("ep-videos"), vids, false);
   $("ep-project").value = ep.project || "";
   $("ep-transcript").dir = ep.language === "Persian" ? "rtl" : "ltr";
   renderTranscript(false);
@@ -811,6 +875,8 @@ $("settings").onclick = (e) => { if (e.target.id === "settings") closeSettings()
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!$("settings").classList.contains("hidden")) closeSettings();
+  if (!$("video-player").classList.contains("hidden")) closeWatch();
+  $("video-sheet").classList.add("hidden");
   $("project-sheet").classList.add("hidden");
 });
 
@@ -989,6 +1055,101 @@ async function closeSettings() {
   try { await saveSettings(); } catch (e) { toast(e.message); }
   $("settings").classList.add("hidden");
 }
+
+// ------------------------------------------------------------ videos: Reels / TikTok / Shorts, YouTube, square
+const CLIP_NAMES = { best30: "best 30 s", best60: "best 60 s", best90: "best 90 s", start60: "first 60 s", full: "whole episode" };
+let videoFormat = "reel";
+const videoSrc = (v, file) => `/video/${encodeURIComponent(v.episode_id)}/${encodeURIComponent(file)}?t=${TOKEN}`;
+
+$("nav-videos").onclick = () => { showView("videos"); renderVideos(); };
+$("vid-new").onclick = () => openVideoSheet();
+$("ep-video").onclick = () => openVideoSheet(state.episode?.id);
+
+async function renderVideos() {
+  const r = await api("/api/videos");
+  fillVideoGrid($("videos"), r.videos, true);
+  if (!r.videos.length) $("videos").innerHTML = `<div class="card-empty">No videos yet. Click “+ New video”, or “Make video” on any episode.</div>`;
+}
+
+function fillVideoGrid(box, list, showEpisode) {
+  box.innerHTML = "";
+  for (const v of list) {
+    const f = state.videoFormats[v.format] || { label: v.format, ratio: "" };
+    const card = document.createElement("div");
+    card.className = `video-card fmt-${v.format}`;
+    card.innerHTML = `<button class="video-thumb" title="Watch"><img loading="lazy" src="${videoSrc(v, v.file.replace(/\.mp4$/, ".jpg"))}" alt=""><span class="video-play">▶</span><span class="video-len">${fmtClock(v.seconds)}</span></button>
+      <div class="video-meta"><b>${escapeHtml(f.label)}</b> <span class="muted">${escapeHtml(f.ratio)} · ${escapeHtml(CLIP_NAMES[v.clip] || v.clip)}</span>
+      ${showEpisode ? `<small dir="auto">${escapeHtml(v.episode_title)}</small>` : ""}${v.why ? `<small class="muted" dir="auto">Picked: ${escapeHtml(v.why)}</small>` : ""}
+      <span class="video-actions"><button class="link" data-act="reveal">Show in Finder</button><button class="link danger" data-act="delete">Delete</button></span></div>`;
+    card.querySelector(".video-thumb").onclick = () => watchVideo(v);
+    card.querySelector('[data-act="reveal"]').onclick = () => api(`/api/episodes/${encodeURIComponent(v.episode_id)}/videos/${encodeURIComponent(v.file)}/reveal`, { method: "POST" });
+    card.querySelector('[data-act="delete"]').onclick = async () => {
+      if (!confirm("Delete this video? This can't be undone.")) return;
+      await api(`/api/episodes/${encodeURIComponent(v.episode_id)}/videos/${encodeURIComponent(v.file)}`, { method: "DELETE" });
+      card.remove();
+      toast("Video deleted.");
+    };
+    box.appendChild(card);
+  }
+}
+
+function watchVideo(v) {
+  if (!audio.paused) audio.pause();
+  $("watch-video").src = videoSrc(v, v.file);
+  $("watch-video").className = `fmt-${v.format}`;
+  $("watch-title").textContent = `${(state.videoFormats[v.format] || {}).label || ""} · ${v.episode_title || ""}`;
+  $("watch-reveal").onclick = () => api(`/api/episodes/${encodeURIComponent(v.episode_id)}/videos/${encodeURIComponent(v.file)}/reveal`, { method: "POST" });
+  $("video-player").classList.remove("hidden");
+  $("watch-video").play().catch(() => {});
+}
+function closeWatch() { $("watch-video").pause(); $("watch-video").removeAttribute("src"); $("video-player").classList.add("hidden"); }
+$("watch-close").onclick = closeWatch;
+$("video-player").onclick = (e) => { if (e.target.id === "video-player") closeWatch(); };
+
+async function openVideoSheet(episodeId) {
+  const eps = (await api("/api/episodes")).episodes.filter((e) => e.audio);
+  if (!eps.length) return toast("Make an episode first: videos are made from an episode's audio.");
+  $("vs-episode").innerHTML = eps.map((e) => `<option value="${escapeHtml(e.id)}" ${e.id === episodeId ? "selected" : ""}>${escapeHtml(e.title)}</option>`).join("");
+  $("vs-formats").innerHTML = Object.entries(state.videoFormats).map(([id, f]) =>
+    `<button class="format${id === videoFormat ? " on" : ""}" data-f="${id}"><span class="shape s-${id}"></span><b>${escapeHtml(f.label)}</b><small>${escapeHtml(f.ratio)}</small></button>`).join("");
+  $("vs-formats").querySelectorAll(".format").forEach((b) => (b.onclick = () => {
+    videoFormat = b.dataset.f;
+    $("vs-formats").querySelectorAll(".format").forEach((x) => x.classList.toggle("on", x === b));
+    videoNote();
+  }));
+  $("vs-episode").onchange = $("vs-clip").onchange = videoNote;
+  videoNote();
+  $("video-sheet").classList.remove("hidden");
+}
+
+async function videoNote() {
+  const eps = (state.videoEps ||= {});
+  const id = $("vs-episode").value;
+  const clip = $("vs-clip").value;
+  if (!eps[id]) eps[id] = (await api(`/api/episodes/${encodeURIComponent(id)}`));
+  const dur = eps[id].duration_sec || 0;
+  const secs = clip === "full" ? dur : Math.min(dur, { best30: 30, best60: 60, best90: 90, start60: 60 }[clip]);
+  const notes = [];
+  const whole = clip !== "full" && dur <= secs + 2;
+  if (whole) notes.push("This episode is short, so the video uses all of it.");
+  else if (clip.startsWith("best")) notes.push("Your AI writer reads the transcript and picks the most gripping moment (a tiny cost, shown on the episode).");
+  if (videoFormat === "reel" && secs > 180) notes.push("Reels and Shorts are usually 3 minutes at most: a “best” clip suits them better.");
+  const length = secs >= 90 ? `${Math.round(secs / 60)} min` : `${Math.round(secs)} s`;
+  notes.push(`Video length: ${length}. It takes about ${Math.max(1, Math.round(secs / 3 / 60))} min to make; you can keep working meanwhile.`);
+  $("vs-note").textContent = notes.join(" ");
+}
+
+$("vs-cancel").onclick = () => $("video-sheet").classList.add("hidden");
+$("video-sheet").onclick = (e) => { if (e.target.id === "video-sheet") $("video-sheet").classList.add("hidden"); };
+$("vs-create").onclick = async () => {
+  try {
+    const r = await api(`/api/episodes/${encodeURIComponent($("vs-episode").value)}/videos`, {
+      method: "POST", json: { format: videoFormat, clip: $("vs-clip").value, captions: $("vs-captions").checked } });
+    $("video-sheet").classList.add("hidden");
+    toast("Making your video… you can follow it in the sidebar.");
+    pollJobs();
+  } catch (e) { toast(e.message, 7000); }
+};
 
 boot().catch((e) => toast(e.message, 8000));
 

@@ -5,7 +5,7 @@ import secrets
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from . import __version__, connections, episodes, localtts, online_voices, projects, voices
+from . import __version__, connections, episodes, localtts, online_voices, projects, video, voices
 from .config import PROVIDER_PRESETS, episodes_dir, load_settings, save_settings
 from .llm import LLM, LLMError
 from .sources import combine, text_from_file, text_from_url
@@ -24,7 +24,7 @@ def guard():
         abort(403)  # blocks DNS-rebinding tricks
     if request.path.startswith("/api/") and request.headers.get("X-Earful-Token") != TOKEN:
         abort(403)
-    if request.path.startswith(("/audio/", "/preview/")) and request.args.get("t") != TOKEN:
+    if request.path.startswith(("/audio/", "/preview/", "/video/")) and request.args.get("t") != TOKEN:
         abort(403)
 
 
@@ -54,6 +54,7 @@ def bootstrap():
         styles=BUILTIN_STYLES + s.get("custom_styles", []),
         projects=projects.list_projects(s),
         kokoro_ready=voices.kokoro_ready(),
+        video_formats=video.FORMATS,
         version=__version__,
     )
 
@@ -414,6 +415,48 @@ def delete_episode(episode_id):
     if episodes.get_episode(load_settings(), episode_id):
         shutil.rmtree(episodes_dir(load_settings()) / episode_id)
     return jsonify(ok=True)
+
+
+# ---------------------------------------------------------------- videos (Reels, YouTube, square posts)
+@app.post("/api/episodes/<episode_id>/videos")
+def make_video(episode_id):
+    data = request.get_json(force=True) or {}
+    try:
+        job_id = video.start(episode_id, data.get("format", "reel"), data.get("clip", "best60"), bool(data.get("captions", True)))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(job_id=job_id)
+
+
+@app.get("/api/videos")
+def list_videos():
+    return jsonify(videos=video.all_videos())
+
+
+@app.delete("/api/episodes/<episode_id>/videos/<name>")
+def delete_video(episode_id, name):
+    if not episodes.get_episode(load_settings(), episode_id):
+        abort(404)
+    video.delete(episode_id, name)
+    return jsonify(ok=True)
+
+
+@app.post("/api/episodes/<episode_id>/videos/<name>/reveal")
+def reveal_video(episode_id, name):
+    import subprocess
+    import sys
+
+    path = episodes_dir(load_settings()) / episode_id / "videos" / name
+    if path.exists() and sys.platform == "darwin":
+        subprocess.run(["open", "-R", str(path)])  # Finder, with the video selected
+    return jsonify(ok=True, path=str(path))
+
+
+@app.get("/video/<episode_id>/<name>")
+def video_file(episode_id, name):
+    if not episodes.get_episode(load_settings(), episode_id):
+        abort(404)
+    return send_from_directory(episodes_dir(load_settings()) / episode_id / "videos", name, conditional=True)
 
 
 @app.get("/audio/<episode_id>/<name>")

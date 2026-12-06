@@ -23,8 +23,10 @@ After that, open Earful from Launchpad or Spotlight like any app. You can delete
 
 | Feature | Where |
 |---|---|
-| 7 built-in styles (Educational, ELI12, Deep dive, Storytelling, Interview, Briefing, Lecture) | Style chips |
-| Save your own style | "Save as my own style…" |
+| 7 built-in styles (Educational, ELI12, Deep dive, Storytelling, Interview, Briefing, Lecture). Picking one sets what suits it: length, hosts, music and speed | Style chips |
+| Save your own style (it remembers your length, hosts, music and speed) | "Save as my own style…" |
+| What each episode cost: AI writing and online voices, line by line (an estimate from public list prices) | Episode page → Cost |
+| Videos from an episode: Reels / TikTok / Shorts (9:16), YouTube (16:9) or square posts (1:1), with moving sound bars and captions that light up word by word (Persian too). Clip: the best 30/60/90 seconds (the AI writer picks), the first minute or the whole episode | Sidebar → Videos, or "Make video" on an episode |
 | Solo or two hosts, names, voices matched to the language, preview with ▶ | Hosts |
 | Length 3–40 min, speaking speed, 9 languages including Persian (Farsi) | Episode |
 | Music composed for each episode: "Match the style" picks a mood (lo-fi, ambient, cinematic, jazzy, news, playful…) and every episode gets its own melody, key and tempo. Quietly under the talking, as radio-style breaks, or both | Episode |
