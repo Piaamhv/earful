@@ -51,7 +51,7 @@ Now nothing leaves your Mac. With 32 GB of RAM or more, try a bigger model like 
 
 ## Good to know
 
-- **Several API keys:** each service (AI writer, Gemini voices, Azure) takes a list of keys. Earful always tries key 1 first and uses key 2 only when key 1 fails for that request (not accepted, over its limit, busy), then key 3. Reorder them with ↑; **Test** checks each key and marks it ✓ or ✕.
+- **Several API keys:** each service (AI writer, Gemini voices, Azure) takes a list of keys. Earful always tries key 1 first and uses key 2 only when key 1 fails for that request (not accepted, over its limit, busy), then key 3. In Settings each key has its own box: **+ Add API key** opens a new box, the bin deletes a key, ↑ moves it up, and typing into a saved key's box replaces it. **Test** checks each key and marks it ✓ or ✕.
 - **Privacy:** your API keys are saved in `~/Library/Application Support/Earful/settings.json`, readable only by your user account. Your material is sent only to the AI provider you picked.
 - **Logs:** `~/Library/Logs/Earful.log`
 - **Gemini voices** use Google's Gemini 3.8 Flash TTS with your Gemini API key (Settings → Gemini voices; the AI writer's Gemini key works too). Only the line being spoken is sent to Google. On the paid tier a 10-minute episode costs roughly $0.10–0.20.

@@ -84,6 +84,8 @@ def edit_keys(slot):
     action, index = data.get("action"), int(data.get("index", -1))
     if action == "add" and (data.get("key") or "").strip():
         keys.add_key(s, slot, data["key"])
+    elif action == "replace" and (data.get("key") or "").strip():
+        keys.replace_key(s, slot, index, data["key"])
     elif action == "remove":
         keys.remove_key(s, slot, index)
     elif action == "up":

@@ -831,6 +831,7 @@ function openSettings() {
   $("s-az-region").value = s.azure_region || "";
   $("s-az-out").textContent = "Used only for Persian voices Dilara and Farid.";
   $("s-gem-out").textContent = "Hosts act out every line: excitement, surprise, warmth.";
+  newBoxes = {}; keyTests = {};
   renderKeyLists();
   $("settings").classList.remove("hidden");
   watchEngines();
@@ -847,7 +848,7 @@ function fillProvider(resetToPreset) {
   renderKeyLists();
   fillModelMenu(id);
 }
-$("s-provider").onchange = () => fillProvider(true);
+$("s-provider").onchange = () => { newBoxes = {}; fillProvider(true); };
 
 // The Model menu: for OpenRouter's free option, the free models available right now.
 async function fillModelMenu(provider) {
@@ -863,50 +864,102 @@ async function fillModelMenu(provider) {
 // ------------------------------------------------------------ API key lists (several keys, tried in order)
 const keySlot = (provider) => state.providers[provider]?.key_slot || provider;
 const KEY_LISTS = [
-  { el: "s-keys", input: "s-key", slot: () => keySlot($("s-provider").value), placeholder: "paste a key" },
-  { el: "s-gem-keys", input: "s-gem-key", slot: () => "gemini", placeholder: "paste a Gemini API key" },
-  { el: "s-az-keys", input: "s-az-key", slot: () => "azure", placeholder: "paste a Speech key" },
+  { el: "s-keys", slot: () => keySlot($("s-provider").value), what: "API key" },
+  { el: "s-gem-keys", slot: () => "gemini", what: "Gemini API key" },
+  { el: "s-az-keys", slot: () => "azure", what: "Speech key" },
 ];
-let keyTests = {};  // slot -> [{key, ok}] from the last Test, to mark each key ✓ or ✕
+let keyTests = {};   // slot -> [{key, ok, error}] from the last Test, to mark each key ✓ or ✕
+let newBoxes = {};   // slot -> number of empty boxes opened with "+ Add API key"
+const eye = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.5 10S4.5 4 10 4s8.5 6 8.5 6-3 6-8.5 6S1.5 10 1.5 10z"/><circle cx="10" cy="10" r="2.6"/></svg>';
+const trash = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 5.5h13M8 5.5V4h4v1.5M5.5 5.5l.8 10.5h7.4l.8-10.5M8.5 8.5v5M11.5 8.5v5"/></svg>';
 
+// One box per key: saved keys show ••••abcd (type in the box to replace it); "+ Add API key" opens an empty box.
 function renderKeyLists() {
   for (const k of KEY_LISTS) {
     const box = $(k.el), slot = k.slot();
     const hints = state.settings.key_hints?.[slot] || [];
-    const typed = $(k.input)?.value || "";
     const tests = keyTests[slot] || [];
-    box.innerHTML = hints.map((h, i) => {
-      const t = tests.find((x) => x.key === i + 1);
+    let extra = newBoxes[slot] || 0;
+    if (!hints.length && !extra) extra = 1;  // always at least one box to paste into
+    const total = hints.length + extra;
+    let html = "";
+    for (let i = 0; i < total; i++) {
+      const saved = i < hints.length;
+      const t = saved && tests.find((x) => x.key === i + 1);
       const mark = t ? (t.ok ? " ok" : " bad") : "";
-      const tag = hints.length > 1 ? (i === 0 ? "tried first" : "if the one above fails") : "";
-      return `<div class="key-item${mark}" data-i="${i}" title="${t && !t.ok ? escapeHtml(t.error || "") : ""}">
-        <span class="key-n">${i + 1}</span><span class="key-hint">••••${escapeHtml(h.replace("…", ""))}</span><span class="key-tag">${tag}</span>
-        ${i > 0 ? `<button data-act="up" title="Try this key first">↑</button>` : ""}<button data-act="remove" title="Remove this key">✕</button></div>`;
-    }).join("") + `<div class="key-add"><input id="${k.input}" type="password" autocomplete="off" placeholder="${hints.length ? "add another key (used if the ones above fail)" : k.placeholder}"><button class="secondary" data-act="add">Add</button></div>`;
-    $(k.input).value = typed;
-    $(k.input).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); editKeys(slot, { action: "add", key: $(k.input).value }); } };
-    box.querySelectorAll("button[data-act]").forEach((b) => {
-      b.onclick = () => {
-        const act = b.dataset.act;
-        if (act === "add") return editKeys(slot, { action: "add", key: $(k.input).value });
-        const i = +b.closest(".key-item").dataset.i;
-        if (act === "remove" && !confirm(`Remove key ${i + 1} (••••${hints[i].replace("…", "")})?`)) return;
-        editKeys(slot, { action: act, index: i });
+      const role = total > 1 ? (i === 0 ? "tried first" : "backup, used if the keys above fail") : "";
+      const ph = saved ? `••••••••${hints[i].replace("…", "")}  (saved, type to replace)` : `paste your ${k.what}`;
+      html += `<div class="key-box${saved ? " saved" : " new"}${mark}" data-i="${i}" title="${t && !t.ok ? escapeHtml(t.error || "") : ""}">
+        <div class="key-label">Key ${i + 1}${role ? ` <span>· ${role}</span>` : ""}${t ? (t.ok ? ' <b class="ok">✓ works</b>' : ' <b class="bad">✕ failed</b>') : ""}</div>
+        <div class="key-field">
+          <input type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(ph)}">
+          <button class="kb" data-act="show" title="Show what you type">${eye}</button>
+          ${saved && i > 0 ? `<button class="kb" data-act="up" title="Move up: try this key earlier">↑</button>` : ""}
+          <button class="kb danger" data-act="remove" title="${saved ? "Delete this key" : "Close this box"}">${trash}</button>
+        </div></div>`;
+    }
+    html += `<button class="key-plus" data-act="plus">+ Add ${hints.length ? "another" : "an"} ${k.what}</button>`;
+    box.innerHTML = html;
+
+    box.querySelectorAll(".key-box").forEach((row) => {
+      const i = +row.dataset.i, saved = i < hints.length, input = row.querySelector("input");
+      const commit = () => {
+        const v = input.value.trim();
+        if (!v) return;
+        input.value = "";
+        if (saved) editKeys(slot, { action: "replace", index: i, key: v }, "Key replaced.");
+        else { newBoxes[slot] = Math.max(0, (newBoxes[slot] || 1) - 1); editKeys(slot, { action: "add", key: v }, "Key saved."); }
       };
+      input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } };
+      input.onchange = commit;  // pasting and leaving the box saves it too
+      row.querySelectorAll("button[data-act]").forEach((b) => {
+        b.onclick = () => {
+          const act = b.dataset.act;
+          if (act === "show") { input.type = input.type === "password" ? "text" : "password"; b.classList.toggle("on"); input.focus(); return; }
+          if (act === "up") return editKeys(slot, { action: "up", index: i });
+          if (act === "remove") {
+            if (!saved) { newBoxes[slot] = Math.max(0, (newBoxes[slot] || 1) - 1); return renderKeyLists(); }
+            if (!confirm(`Delete key ${i + 1} (••••${hints[i].replace("…", "")})?`)) return;
+            editKeys(slot, { action: "remove", index: i }, "Key deleted.");
+          }
+        };
+      });
     });
+    box.querySelector(".key-plus").onclick = () => {
+      newBoxes[slot] = (newBoxes[slot] || 0) + (hints.length || newBoxes[slot] ? 1 : 2);
+      renderKeyLists();
+      const boxes = $(k.el).querySelectorAll(".key-box.new input");
+      boxes[boxes.length - 1]?.focus();
+    };
   }
 }
 
-async function editKeys(slot, body) {
-  if (body.action === "add" && !body.key?.trim()) return;
+// Keys typed into boxes but not yet saved (when Settings closes or Test is pressed).
+async function savePendingKeys() {
+  for (const k of KEY_LISTS) {
+    const slot = k.slot(), hints = state.settings.key_hints?.[slot] || [];
+    const rows = [...$(k.el).querySelectorAll(".key-box")];
+    for (const row of rows) {
+      const v = row.querySelector("input").value.trim();
+      if (!v) continue;
+      row.querySelector("input").value = "";
+      const i = +row.dataset.i;
+      await editKeys(slot, i < hints.length ? { action: "replace", index: i, key: v } : { action: "add", key: v }, null, true);
+    }
+  }
+  newBoxes = {};
+  renderKeyLists();
+}
+
+async function editKeys(slot, body, message, quiet) {
+  if ((body.action === "add" || body.action === "replace") && !body.key?.trim()) return;
   try {
     const r = await api(`/api/keys/${encodeURIComponent(slot)}`, { method: "POST", json: body });
     const hadGemini = state.settings.has_gemini_key;
     state.settings = r.settings;
     delete keyTests[slot];
-    for (const k of KEY_LISTS) if (k.slot() === slot && $(k.input)) $(k.input).value = "";
-    renderKeyLists();
-    if (body.action === "add") toast("Key added.");
+    if (!quiet) renderKeyLists();
+    if (message) toast(message);
     if (!hadGemini && state.settings.has_gemini_key && $("language").value === "Persian") {
       state.hosts.forEach((h) => { h.voice = ""; });
       await loadVoices(); renderHosts();
@@ -936,15 +989,12 @@ async function saveSettings() {
     episodes_dir: $("s-folder").value.trim(),
     azure_region: $("s-az-region").value.trim(),
   };
-  if ($("s-key").value.trim()) payload.api_key = $("s-key").value.trim();
-  if ($("s-az-key").value.trim()) payload.azure_key = $("s-az-key").value.trim();
-  if ($("s-gem-key").value.trim()) payload.gemini_key = $("s-gem-key").value.trim();
   const hadGemini = state.settings.has_gemini_key;
   const hadAzure = state.settings.has_azure_key;
   const folderChanged = payload.episodes_dir !== state.settings.episodes_dir;
   const r = await api("/api/settings", { method: "POST", json: payload });
   state.settings = r.settings;
-  for (const k of KEY_LISTS) if ($(k.input)) $(k.input).value = "";
+  await savePendingKeys();  // after the provider is saved, so the AI writer's keys go to the right list
   fillProvider(false);
   if (!hadGemini && state.settings.has_gemini_key && $("language").value === "Persian") {
     state.hosts.forEach((h) => { h.voice = ""; });

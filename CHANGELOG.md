@@ -1,5 +1,16 @@
 # Earful changelog
 
+## 0.8.1 (2026-12-06)
+
+**Easier API keys in Settings**
+- Every key now has **its own box**, labelled Key 1 (tried first), Key 2 (backup), and so on.
+- **+ Add API key** opens a new empty box. Paste a key and press Enter, or just click away: it's saved.
+- Each box has buttons to **delete** the key (bin), **move it up** (↑) and **show what you type** (eye). An empty box you opened can be closed the same way.
+- Saved keys show as ••••abcd. **Type into a saved key's box to replace it.**
+- Keys left typed in a box are saved when you press Done or Test.
+- After Test, each box says ✓ works or ✕ failed.
+
+
 ## 0.8.0 (2026-12-06)
 
 **New: several API keys per service, with automatic switching**

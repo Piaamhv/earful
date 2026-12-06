@@ -44,6 +44,13 @@ def remove_key(settings: dict, slot: str, index: int) -> None:
     set_keys(settings, slot, keys)
 
 
+def replace_key(settings: dict, slot: str, index: int, key: str) -> None:
+    keys = keys_for(settings, slot)
+    if 0 <= index < len(keys) and (key or "").strip():
+        keys[index] = key.strip()
+    set_keys(settings, slot, keys)
+
+
 def move_up(settings: dict, slot: str, index: int) -> None:
     keys = keys_for(settings, slot)
     if 0 < index < len(keys):
