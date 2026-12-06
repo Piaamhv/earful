@@ -5,8 +5,8 @@ import secrets
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from . import __version__, episodes, keys, localtts, projects, voices
-from .config import PROVIDER_PRESETS, episodes_dir, key_slot, load_settings, save_settings
+from . import __version__, connections, episodes, localtts, online_voices, projects, voices
+from .config import PROVIDER_PRESETS, episodes_dir, load_settings, save_settings
 from .llm import LLM, LLMError
 from .sources import combine, text_from_file, text_from_url
 from .styles import BUILTIN_STYLES
@@ -34,12 +34,13 @@ def index():
 
 
 def public_settings(s: dict) -> dict:
-    out = {k: v for k, v in s.items() if k not in ("api_keys", "azure_key")}  # secrets never go to the page
-    hints = keys.hints(s)  # only "…abcd" (last 4 characters) per saved key
-    out["key_hints"] = hints
-    out["has_key"] = {slot: bool(h) for slot, h in hints.items()}
-    out["has_azure_key"] = bool(hints.get(keys.AZURE))
-    out["has_gemini_key"] = bool(hints.get("gemini"))
+    # Secrets never go to the page: each connection shows only its key's last 4 characters.
+    out = {k: v for k, v in s.items() if k not in ("api_keys", "azure_key", "writers", "voice_services")}
+    out.update(connections.public(s))
+    out["has_writer"] = any(connections.usable_writer(w) for w in connections.writers(s))
+    out["has_voice_service"] = online_voices.ready(s)
+    out["has_gemini_key"] = connections.has_voice_service(s, "gemini")
+    out["has_azure_key"] = connections.has_voice_service(s, "azure")
     return out
 
 
@@ -49,6 +50,7 @@ def bootstrap():
     return jsonify(
         settings=public_settings(s),
         providers=PROVIDER_PRESETS,
+        voice_services=connections.VOICE_SERVICES,
         styles=BUILTIN_STYLES + s.get("custom_styles", []),
         projects=projects.list_projects(s),
         kokoro_ready=voices.kokoro_ready(),
@@ -60,55 +62,11 @@ def bootstrap():
 def update_settings():
     s = load_settings()
     data = request.get_json(force=True)
-    for field in ("provider", "base_url", "model", "temperature", "episodes_dir", "custom_styles", "last", "playback_rate", "azure_region"):
+    for field in ("temperature", "episodes_dir", "custom_styles", "last", "playback_rate"):  # connections: /api/connections
         if field in data:
             s[field] = data[field]
-    # A key typed in a field is added at the end of that service's list (see /api/keys for the rest).
-    if (data.get("azure_key") or "").strip():
-        keys.add_key(s, keys.AZURE, data["azure_key"])
-    if (data.get("api_key") or "").strip():
-        keys.add_key(s, key_slot(s["provider"]), data["api_key"])
-    if (data.get("gemini_key") or "").strip():  # the Gemini key for voices (same list the AI writer uses)
-        keys.add_key(s, "gemini", data["gemini_key"])
     save_settings(s)
     return jsonify(settings=public_settings(s), styles=BUILTIN_STYLES + s.get("custom_styles", []))
-
-
-@app.post("/api/keys/<slot>")
-def edit_keys(slot):
-    """Add, remove or reorder a service's keys. Key 1 is always tried first; the next only when it fails."""
-    if slot not in PROVIDER_PRESETS and slot != keys.AZURE:
-        abort(404)
-    s = load_settings()
-    data = request.get_json(force=True) or {}
-    action, index = data.get("action"), int(data.get("index", -1))
-    if action == "add" and (data.get("key") or "").strip():
-        keys.add_key(s, slot, data["key"])
-    elif action == "replace" and (data.get("key") or "").strip():
-        keys.replace_key(s, slot, index, data["key"])
-    elif action == "remove":
-        keys.remove_key(s, slot, index)
-    elif action == "up":
-        keys.move_up(s, slot, index)
-    else:
-        return jsonify(error="Unknown action"), 400
-    save_settings(s)
-    return jsonify(settings=public_settings(s))
-
-
-def _test_each(slot: str, attempt) -> dict:
-    """Try every saved key on its own, so the app can show which ones work."""
-    found = keys.keys_for(load_settings(), slot)
-    results = []
-    for i, key in enumerate(found or [""]):
-        try:
-            results.append({"key": i + 1, "hint": keys.hint(key) if key else "", "ok": True, "detail": attempt(key)})
-        except Exception as exc:
-            results.append({"key": i + 1, "hint": keys.hint(key) if key else "", "ok": False, "error": str(exc)})
-    ok = any(r["ok"] for r in results)
-    first_error = next((r["error"] for r in results if not r["ok"]), "")
-    return dict(ok=ok, results=results, error="" if ok else first_error,
-                reply=next((r["detail"] for r in results if r["ok"]), ""))
 
 
 _free_cache: dict = {"at": 0.0, "models": []}
@@ -138,36 +96,51 @@ def openrouter_free_models():
     return jsonify(models=[{"id": "openrouter/free", "name": "Any free model (OpenRouter picks)", "context": 0}] + _free_cache["models"])
 
 
-@app.post("/api/test-llm")
-def test_llm():
+@app.post("/api/connections/<kind>")
+def save_connections(kind):
+    """Save your AI writers or voice services: an ordered list, tried from the top. A blank key keeps the saved one."""
+    if kind not in ("writers", "voice_services"):
+        abort(404)
     s = load_settings()
-
-    def attempt(key):
-        one = dict(s, api_keys={**(s.get("api_keys") or {}), key_slot(s["provider"]): [key] if key else []})
-        return LLM(one).chat("You are terse.", "Say: Earful is connected.", max_tokens=20).strip()
-
-    return jsonify(_test_each(key_slot(s.get("provider", "")), attempt))
+    connections.save(s, kind, (request.get_json(force=True) or {}).get("list") or [])
+    save_settings(s)
+    return jsonify(settings=public_settings(s))
 
 
-@app.post("/api/test-azure")
-def test_azure():
-    def attempt(key):
-        samples = voices.azure_say("سلام! صدای من را می‌شنوید؟", "fa-IR-DilaraNeural", only_key=key)
-        return f"{len(samples) / voices.SAMPLE_RATE:.1f} s"
-
-    return jsonify(_test_each(keys.AZURE, attempt))
+def _find(kind: str, cid: str) -> dict | None:
+    s = load_settings()
+    found = connections.writers(s) if kind == "writers" else connections.voice_services(s)
+    return next((c for c in found if c["id"] == cid), None)
 
 
-@app.post("/api/test-gemini-voice")
-def test_gemini_voice():
-    from . import gemini_tts
+@app.post("/api/test-writer/<cid>")
+def test_writer(cid):
+    conn = _find("writers", cid)
+    if not conn:
+        abort(404)
+    try:
+        reply = LLM(load_settings(), only=conn).chat("You are terse.", "Say: Earful is connected.", max_tokens=20)
+        return jsonify(ok=True, reply=reply.strip())
+    except Exception as exc:
+        return jsonify(ok=False, error=str(exc))
 
-    def attempt(key):
-        samples = gemini_tts.say("سلام! صدای من را می‌شنوید؟", "Sulafat", voices.SAMPLE_RATE, tone="excited",
-                                 language="Persian", only_key=key)
-        return f"{len(samples) / voices.SAMPLE_RATE:.1f} s"
 
-    return jsonify(_test_each("gemini", attempt))
+@app.post("/api/test-voice-service/<cid>")
+def test_voice_service(cid):
+    svc = _find("voice_services", cid)
+    if not svc:
+        abort(404)
+    language = (request.get_json(silent=True) or {}).get("language") or "Persian"
+    text = "سلام! صدای من را می‌شنوید؟" if language == "Persian" else "Hi! Can you hear me?"
+    voice = online_voices.voices_for(language)
+    voice = next((v["id"] for v in voice if v["engine"] == svc["service"]), f"{svc['service']}:x")
+    try:
+        if not connections.usable_voice(svc):
+            raise RuntimeError("Add the API key" + (" and region" if svc["service"] == "azure" else "") + " first.")
+        samples = online_voices.speak(text, voice, 1.0, "excited", language, only=svc)
+        return jsonify(ok=True, seconds=round(len(samples) / voices.SAMPLE_RATE, 1))
+    except Exception as exc:
+        return jsonify(ok=False, error=str(exc))
 
 
 @app.get("/api/voices")
@@ -192,7 +165,7 @@ def preview_voice():
 
         import soundfile as sf
 
-        samples = voices.speak(text, data["voice"], float(data.get("speed", 1.0)), "excited" if data["voice"].startswith("gemini:") else None,
+        samples = voices.speak(text, data["voice"], float(data.get("speed", 1.0)), "excited" if online_voices.is_online(data["voice"]) else None,
                                data.get("language"))
         buf = io.BytesIO()
         sf.write(buf, samples, voices.SAMPLE_RATE, format="WAV")

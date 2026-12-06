@@ -210,26 +210,16 @@
     <div class="sheet-head"><h2>Settings</h2><button class="link" id="settings-done">Done</button></div>
 
     <div class="group">
-      <div class="group-title">AI writer</div>
-      <div class="card">
-        <div class="row between"><span>Provider</span><select id="s-provider"></select></div>
-        <div class="row between"><span>Model</span><input id="s-model" placeholder="model name" list="s-model-list"><datalist id="s-model-list"></datalist></div>
-        <div class="row keys-row" id="s-keys-row"><span>API keys</span><div class="key-list" id="s-keys"></div></div>
-        <div class="row between"><span>Address</span><input id="s-base" placeholder="https://…/v1"></div>
-        <div class="row between"><span>Creativity</span><span class="slider-wrap"><input type="range" id="s-temp" min="0" max="1.2" step="0.1"><output id="s-temp-out"></output></span></div>
-        <div class="row between"><span class="muted" id="s-test-out">Your key stays on this Mac.</span><button class="secondary" id="s-test">Test</button></div>
-      </div>
-      <p class="footnote" id="s-free-note" hidden>Free models cost nothing: get a free key at openrouter.ai/settings/keys. “Any free model” lets OpenRouter pick one for each request; you can also pick a specific free model from the Model menu (if it's busy, another free model answers). Free accounts get about 50 requests a day, which is a few episodes.</p>
-      <p class="footnote">You can add several keys. Earful always tries key 1 first and uses key 2 only when key 1 fails (not accepted, over its limit, busy), then key 3, and so on. For a fully offline setup, install Ollama, run <code>ollama pull llama3.1:8b</code>, and pick “Ollama (local)”.</p>
+      <div class="group-title">AI writer <span class="muted">writes the script</span></div>
+      <div class="conn-list" id="s-writers"></div>
+      <div class="card"><div class="row between"><span>Creativity</span><span class="slider-wrap"><input type="range" id="s-temp" min="0" max="1.2" step="0.1"><output id="s-temp-out"></output></span></div></div>
+      <p class="footnote">Writer 1 writes every episode. If it fails (key not accepted, over its limit, busy), writer 2 takes over, then 3. Mix providers as you like, e.g. Google Gemini first and OpenAI as a backup. Free start: “OpenRouter, free models”. Fully offline: install Ollama, run <code>ollama pull llama3.1:8b</code>, and pick “Ollama (local)”.</p>
     </div>
 
     <div class="group">
-      <div class="group-title">Gemini voices <span class="muted">most expressive · Persian and 100+ languages · online</span></div>
-      <div class="card">
-        <div class="row keys-row"><span>Gemini keys</span><div class="key-list" id="s-gem-keys"></div></div>
-        <div class="row between"><span class="muted" id="s-gem-out">Hosts act out every line: excitement, surprise, warmth.</span><button class="secondary" id="s-gem-test">Test</button></div>
-      </div>
-      <p class="footnote">Uses Google's Gemini 3.8 Flash TTS with the same keys as the Gemini AI writer. Key 1 is tried first for every line; the next key only when it fails (get one free at aistudio.google.com). Only the line being spoken is sent to Google. Roughly $0.10–0.20 per 10-minute episode on the paid tier.</p>
+      <div class="group-title">Online voices <span class="muted">most expressive · Persian and 100+ languages</span></div>
+      <div class="conn-list" id="s-voices"></div>
+      <p class="footnote">Service 1 reads every line. If it fails for a line, service 2 reads that line with a similar voice (same gender), then 3. Choose hosts' voices on the New Episode page. Only the line being spoken is sent, with your own key.</p>
     </div>
 
     <div class="group">
@@ -246,16 +236,6 @@
         <div class="row between clips-row"><div><span>Chatterbox voices</span><div id="clip-list"></div></div><label class="secondary button-like">Add a voice clip…<input type="file" id="clip-file" accept="audio/*" hidden></label></div>
       </div>
       <p class="footnote">Ava uses the Ava-82M model; Chatterbox uses Gooya's Persian weights (free for non-commercial use). To add a host's voice, record 5–15 seconds of clear Persian speech (a voice memo works), name the file after the host (e.g. Sara.m4a) and add it here. Only use voices you have permission to copy.</p>
-    </div>
-
-    <div class="group">
-      <div class="group-title">Persian voices online <span class="muted">Microsoft Azure, optional</span></div>
-      <div class="card">
-        <div class="row between"><span>Region</span><input id="s-az-region" placeholder="e.g. westeurope"></div>
-        <div class="row keys-row"><span>Speech keys</span><div class="key-list" id="s-az-keys"></div></div>
-        <div class="row between"><span class="muted" id="s-az-out">Used only for Persian voices Dilara and Farid.</span><button class="secondary" id="s-az-test">Test</button></div>
-      </div>
-      <p class="footnote">In the Azure portal, create a “Speech” resource (the free tier gives 500,000 characters a month, several episodes), then copy its Key 1 and Region here. Only the lines being spoken are sent to Azure.</p>
     </div>
 
     <div class="group">

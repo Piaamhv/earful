@@ -1,2 +1,2 @@
 """Earful: turn any topic or document into a podcast, voiced locally on your Mac."""
-__version__ = "0.8.1"
+__version__ = "0.9.0"

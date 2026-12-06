@@ -8,14 +8,14 @@
 
 1. **You** type a topic, and can add PDFs, links or notes.
 2. **An AI writer** (your choice: OpenAI, Claude, Gemini, OpenRouter, OpenRouter's **free models**, or Ollama on your Mac) plans the episode, then writes it section by section.
-3. **Voices** read the script: Kokoro (natural voices in 9 languages, on your Mac), or Gemini voices (the most expressive: they act out every line, in Persian and 100+ languages, with your Gemini key). For Persian there are also local voices Ava and Chatterbox Persian (free, offline), optional Microsoft Azure voices and basic Piper voices.
+3. **Voices** read the script: Kokoro (natural voices in 9 languages, on your Mac), or online voices from Google Gemini, OpenAI, ElevenLabs or Microsoft Azure (the most expressive: they act out every line, in Persian and many other languages, with your own key). For Persian there are also local voices Ava and Chatterbox Persian (free, offline) and basic Piper voices.
 4. **You get** an MP3/M4A and a transcript in `~/Music/Earful`.
 
 ## Install (about 3 minutes)
 
 1. Unzip this folder.
 2. Open **Terminal**, type `bash ` (with a space), drag `install.sh` into the window, and press Enter.
-3. Earful opens. Click **Settings**, pick your AI provider, and paste your API key. For a free start, pick **OpenRouter, free models** and paste a free key from openrouter.ai/settings/keys.
+3. Earful opens. Click **Settings**, and in the AI writer box pick your provider and paste your API key. For a free start, pick **OpenRouter, free models** and paste a free key from openrouter.ai/settings/keys.
 
 After that, open Earful from Launchpad or Spotlight like any app. You can delete the unzipped folder.
 
@@ -51,12 +51,11 @@ Now nothing leaves your Mac. With 32 GB of RAM or more, try a bigger model like 
 
 ## Good to know
 
-- **Several API keys:** each service (AI writer, Gemini voices, Azure) takes a list of keys. Earful always tries key 1 first and uses key 2 only when key 1 fails for that request (not accepted, over its limit, busy), then key 3. In Settings each key has its own box: **+ Add API key** opens a new box, the bin deletes a key, ↑ moves it up, and typing into a saved key's box replaces it. **Test** checks each key and marks it ✓ or ✕.
+- **Backups for the AI writer and voices:** in Settings, every AI writer and every online voice service is its own box with its provider, model and key. **+ Add a backup** adds another, which can be a different provider (e.g. Google Gemini first, OpenAI second). Box 1 is used for every request; box 2 only when box 1 fails (key refused, over its limit, busy), then box 3. A backup voice service reads the line with a similar voice (same gender). Reorder with ↑, remove with the bin, and **Test** each box.
 - **Privacy:** your API keys are saved in `~/Library/Application Support/Earful/settings.json`, readable only by your user account. Your material is sent only to the AI provider you picked.
 - **Logs:** `~/Library/Logs/Earful.log`
-- **Gemini voices** use Google's Gemini 3.8 Flash TTS with your Gemini API key (Settings → Gemini voices; the AI writer's Gemini key works too). Only the line being spoken is sent to Google. On the paid tier a 10-minute episode costs roughly $0.10–0.20.
+- **Online voices** (Settings → Online voices): Google Gemini 3.8 Flash TTS, OpenAI gpt-4o-mini-tts, ElevenLabs eleven_v3 (70+ languages including Persian) and Microsoft Azure (Dilara and Farid for Persian, multilingual voices otherwise; needs the resource's region). Only the line being spoken is sent, with your own key.
 - **Local Persian voices** install the first time you use them (Settings → Persian voices on your Mac): **Ava** ([Ava-82M](https://huggingface.co/xmanii/Ava-82M), Apache-2.0, about 1.5 GB) and **Chatterbox Persian** (Chatterbox + [Gooya-Bozorg v1.5](https://huggingface.co/Reza2kn/Gooya-Bozorg-v1.5), about 5 GB). Gooya's weights are licensed CC BY-NC: fine for personal use, not for commercial episodes. Chatterbox can speak in any voice from a 5–15 second clip; only use voices you have permission to copy.
-- **Online Persian voices (optional)** need a free or paid Microsoft Azure "Speech" resource: paste its Key 1 and Region in Settings → Persian voices online. Only the lines being spoken are sent to Azure.
 - **Offline Persian voices** come from the [Piper voices collection](https://huggingface.co/rhasspy/piper-voices). Each one downloads (about 60 MB) the first time you use it. Check each voice's model card for its licence before sharing episodes commercially.
 - **Run from Terminal:** `cd ~/Library/Application\ Support/Earful/app && .venv/bin/python -m earful` (add `--browser` to open it in a browser tab).
 - **Uninstall:** delete `~/Applications/Earful.app` and `~/Library/Application Support/Earful`.

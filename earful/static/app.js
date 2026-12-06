@@ -42,7 +42,7 @@ const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 // ------------------------------------------------------------ start up
 async function boot() {
   const b = await api("/api/bootstrap");
-  state.settings = b.settings; state.providers = b.providers; state.styles = b.styles; state.projects = b.projects || [];
+  state.settings = b.settings; state.providers = b.providers; state.voiceServices = b.voice_services || {}; state.styles = b.styles; state.projects = b.projects || [];
   $("app-version").textContent = b.version ? `v${b.version}` : "";
   setRate(+b.settings.playback_rate || 1);
   restoreForm();
@@ -51,10 +51,7 @@ async function boot() {
   renderHosts();
   await refreshLibrary();
   pollJobs();
-  const slot0 = b.providers[b.settings.provider]?.key_slot || b.settings.provider;
-  if (!b.settings.has_key?.[slot0] && b.providers[b.settings.provider]?.needs_key) {
-    $("create-hint").textContent = "First, add your AI provider and key in Settings.";
-  }
+  updateCreateHint();
 }
 
 function restoreForm() {
@@ -166,9 +163,10 @@ async function loadVoices() {
   const ready = (id) => state.voices.find((v) => v.id === id)?.ready;
   let persian = null;
   if (language === "Persian") {
-    const azure = ids.filter((id) => id.startsWith("azure:"));
-    if (state.settings.has_gemini_key) persian = ["gemini:Sulafat", "gemini:Puck"];
-    else if (state.settings.has_azure_key && azure.length) persian = [azure[0], azure[1] || azure[0]];
+    const first = (state.settings.voice_services || []).find((v) => v.key_hint && (v.service !== "azure" || v.region));
+    const pairs = { gemini: ["gemini:Sulafat", "gemini:Puck"], openai: ["openai:coral", "openai:ash"],
+      elevenlabs: ["elevenlabs:21m00Tcm4TlvDq8ikWAM", "elevenlabs:JBFqnCBsd6RMkjVDRZzb"], azure: ["azure:fa-IR-DilaraNeural", "azure:fa-IR-FaridNeural"] };
+    if (first) persian = pairs[first.service];
     else if (ready("chatterbox:conversational")) persian = ["chatterbox:conversational", ids.includes("chatterbox:ava") ? "chatterbox:ava" : "ava:ava"];
     else persian = ["ava:ava", "piper:fa_IR-amir-medium"];
   }
@@ -179,8 +177,8 @@ async function loadVoices() {
 $("language").onchange = async () => {
   await loadVoices();
   renderHosts();
-  if ($("language").value === "Persian" && !state.settings.has_gemini_key) {
-    toast("For the most natural, passionate Persian hosts, add your Gemini key under Gemini voices in Settings.", 9000, { label: "Settings", run: openSettings });
+  if ($("language").value === "Persian" && !state.settings.has_voice_service) {
+    toast("For the most natural, passionate Persian hosts, add a voice service (e.g. Google Gemini) under Online voices in Settings.", 9000, { label: "Settings", run: openSettings });
   }
 };
 
@@ -213,13 +211,9 @@ async function previewVoice(host, btn) {
   btn.classList.add("loading");
   if (host.voice.startsWith("piper:")) toast("Getting this Persian voice ready (the first time downloads it, about 60 MB)…", 6000);
   if (host.voice.startsWith("chatterbox:")) toast("Chatterbox is thinking… (it takes a little while)", 6000);
-  if (host.voice.startsWith("gemini:") && !state.settings.has_gemini_key) {
+  if (/^(gemini|openai|elevenlabs|azure):/.test(host.voice) && !state.settings.has_voice_service) {
     btn.classList.remove("loading");
-    return toast("Gemini voices need your Gemini key. Add it in Settings.", 7000, { label: "Settings", run: openSettings });
-  }
-  if (host.voice.startsWith("azure:") && !state.settings.has_azure_key) {
-    btn.classList.remove("loading");
-    return toast("Dilara and Farid need your Azure key. Add it in Settings.", 7000, { label: "Settings", run: openSettings });
+    return toast("Online voices need a voice service. Add one under Online voices in Settings.", 7000, { label: "Settings", run: openSettings });
   }
   try {
     const blob = await api("/api/preview-voice", { method: "POST", json: { voice: host.voice, name: host.name, speed: +$("speed").value, language: $("language").value } });
@@ -820,222 +814,181 @@ document.addEventListener("keydown", (e) => {
   $("project-sheet").classList.add("hidden");
 });
 
+const eye = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.5 10S4.5 4 10 4s8.5 6 8.5 6-3 6-8.5 6S1.5 10 1.5 10z"/><circle cx="10" cy="10" r="2.6"/></svg>';
+const trash = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 5.5h13M8 5.5V4h4v1.5M5.5 5.5l.8 10.5h7.4l.8-10.5M8.5 8.5v5M11.5 8.5v5"/></svg>';
 function openSettings() {
   const s = state.settings;
-  $("s-provider").innerHTML = Object.entries(state.providers).map(([id, p]) => `<option value="${id}" ${id === s.provider ? "selected" : ""}>${escapeHtml(p.label)}</option>`).join("");
-  fillProvider(false);
   $("s-temp").value = s.temperature;
   $("s-temp-out").textContent = (+s.temperature).toFixed(1);
   $("s-folder").value = s.episodes_dir;
-  $("s-test-out").textContent = "Your key stays on this Mac.";
-  $("s-az-region").value = s.azure_region || "";
-  $("s-az-out").textContent = "Used only for Persian voices Dilara and Farid.";
-  $("s-gem-out").textContent = "Hosts act out every line: excitement, surprise, warmth.";
-  newBoxes = {}; keyTests = {};
-  renderKeyLists();
+  loadDrafts();
+  renderConns("writers");
+  renderConns("voice_services");
   $("settings").classList.remove("hidden");
   watchEngines();
 }
+$("s-temp").oninput = () => ($("s-temp-out").textContent = (+$("s-temp").value).toFixed(1));
 
-function fillProvider(resetToPreset) {
-  const id = $("s-provider").value;
-  const p = state.providers[id];
-  const sameAsSaved = id === state.settings.provider && !resetToPreset;
-  $("s-model").value = sameAsSaved ? state.settings.model : p.model;
-  $("s-base").value = sameAsSaved ? state.settings.base_url : p.base_url;
-  $("s-keys-row").classList.toggle("hidden", !p.needs_key);
-  $("s-free-note").hidden = !p.free;
-  renderKeyLists();
-  fillModelMenu(id);
+// ------------------------------------------------------------ connections: complete boxes, tried from the top
+// AI writers: provider + model + address + key. Voice services: service + model + (region) + key.
+// Box 1 is used for every request; box 2 only when box 1 fails, then box 3.
+const CONN = {
+  writers: { el: "s-writers", typeKey: "provider", order: ["gemini", "openai", "openrouter_free", "anthropic", "openrouter", "groq", "ollama", "lmstudio", "custom"] },
+  voice_services: { el: "s-voices", typeKey: "service", order: ["gemini", "openai", "elevenlabs", "azure"] },
+};
+let drafts = { writers: [], voice_services: [] };
+const testMarks = {};  // connection id -> {ok, text}
+const presets = (kind) => (kind === "writers" ? state.providers : state.voiceServices);
+
+function loadDrafts() {
+  drafts.writers = (state.settings.writers || []).map((c) => ({ ...c, key: "" }));
+  drafts.voice_services = (state.settings.voice_services || []).map((c) => ({ ...c, key: "" }));
 }
-$("s-provider").onchange = () => { newBoxes = {}; fillProvider(true); };
 
-// The Model menu: for OpenRouter's free option, the free models available right now.
-async function fillModelMenu(provider) {
-  const list = $("s-model-list");
-  list.innerHTML = "";
-  if (!state.providers[provider]?.free) return;
+function newConn(kind) {
+  const used = drafts[kind].map((c) => c[CONN[kind].typeKey]);
+  const type = CONN[kind].order.find((t) => !used.includes(t)) || CONN[kind].order[0];
+  const id = Math.random().toString(36).slice(2, 10);
+  if (kind === "writers") { const p = state.providers[type]; return { id, provider: type, model: p.model, base_url: p.base_url, key: "", key_hint: "" }; }
+  return { id, service: type, model: state.voiceServices[type].model, region: "", key: "", key_hint: "" };
+}
+
+function renderConns(kind) {
+  const box = $(CONN[kind].el), list = drafts[kind], typeKey = CONN[kind].typeKey;
+  const what = kind === "writers" ? "AI writer" : "voice service";
+  box.innerHTML = "";
+  list.forEach((c, i) => {
+    const preset = presets(kind)[c[typeKey]];
+    const card = document.createElement("div");
+    const mark = testMarks[c.id];
+    card.className = "conn card" + (mark ? (mark.ok ? " ok" : " bad") : "");
+    const options = CONN[kind].order.filter((t) => presets(kind)[t]).map((t) => `<option value="${t}" ${t === c[typeKey] ? "selected" : ""}>${escapeHtml(presets(kind)[t].label)}</option>`).join("");
+    const needsKey = kind === "writers" ? preset.needs_key : true;
+    const keyPh = c.key_hint ? `••••••••${c.key_hint.replace("…", "")}  (saved, type to replace)` : (needsKey ? "paste the API key" : "not needed");
+    const role = list.length > 1 ? (i === 0 ? "tried first" : "backup, used if the ones above fail") : "";
+    const help = kind === "writers" ? (preset.free ? "Free: get a key at openrouter.ai/settings/keys. About 50 requests a day." : "") : preset.help;
+    card.innerHTML = `
+      <div class="conn-head"><span class="conn-n">${i + 1}</span><b>${escapeHtml(preset.label)}</b><span class="conn-role">${role}</span>
+        <span class="conn-tools">${i > 0 ? `<button class="kb" data-act="up" title="Move up: try this one earlier">↑</button>` : ""}<button class="kb danger" data-act="remove" title="Remove this ${what}">${trash}</button></span></div>
+      <div class="row between"><span>${kind === "writers" ? "Provider" : "Service"}</span><select data-f="${typeKey}">${options}</select></div>
+      ${kind === "voice_services" && c.service === "azure" ? "" : `<div class="row between"><span>Model</span><input data-f="model" list="dl-${c.id}" placeholder="${escapeHtml(kind === "writers" ? preset.model || "model name" : preset.model || "automatic")}" value="${escapeHtml(c.model || "")}"><datalist id="dl-${c.id}"></datalist></div>`}
+      ${kind === "writers" ? `<div class="row between"><span>Address</span><input data-f="base_url" placeholder="https://…/v1" value="${escapeHtml(c.base_url || "")}"></div>` : ""}
+      ${kind === "voice_services" && preset.needs_region ? `<div class="row between"><span>Region</span><input data-f="region" placeholder="e.g. westeurope" value="${escapeHtml(c.region || "")}"></div>` : ""}
+      ${needsKey ? `<div class="row between"><span>API key</span><span class="key-field"><input data-f="key" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(keyPh)}"><button class="kb" data-act="show" title="Show what you type">${eye}</button></span></div>` : ""}
+      <div class="row between"><span class="muted conn-out">${escapeHtml(mark ? mark.text : help || "Your key stays on this Mac.")}</span><button class="secondary" data-act="test">Test</button></div>`;
+    card.querySelectorAll("[data-f]").forEach((el) => {
+      el.onchange = () => {
+        const f = el.dataset.f;
+        c[f] = el.value.trim();
+        if (f === typeKey) {  // new provider/service: start from its defaults
+          const p = presets(kind)[c[typeKey]];
+          c.model = p.model || "";
+          if (kind === "writers") c.base_url = p.base_url;
+          c.key = ""; c.key_hint = "";
+          delete testMarks[c.id];
+          renderConns(kind);
+        }
+        saveConns(kind);
+      };
+      if (el.dataset.f === "key") el.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } };
+    });
+    card.querySelectorAll("button[data-act]").forEach((b) => {
+      b.onclick = async () => {
+        const act = b.dataset.act;
+        if (act === "show") { const k = card.querySelector('[data-f="key"]'); k.type = k.type === "password" ? "text" : "password"; b.classList.toggle("on"); return k.focus(); }
+        if (act === "up") { [list[i - 1], list[i]] = [list[i], list[i - 1]]; renderConns(kind); return saveConns(kind); }
+        if (act === "remove") {
+          if ((c.key_hint || c.key) && !confirm(`Remove ${what} ${i + 1} (${preset.label})? Its key is deleted.`)) return;
+          list.splice(i, 1); renderConns(kind); return saveConns(kind, kind === "writers" ? "AI writer removed." : "Voice service removed.");
+        }
+        if (act === "test") return testConn(kind, c, card);
+      };
+    });
+    box.appendChild(card);
+    if (kind === "writers" && preset.free) fillModelMenu(c.id);
+  });
+  const plus = document.createElement("button");
+  plus.className = "key-plus";
+  plus.textContent = list.length ? `+ Add a backup ${what}` : `+ Add a ${what}`;
+  plus.onclick = () => {
+    list.push(newConn(kind));
+    renderConns(kind);
+    saveConns(kind);
+    box.querySelector(".conn:last-of-type select")?.focus();
+  };
+  box.appendChild(plus);
+}
+
+// The Model menu for OpenRouter's free option: the free models available right now.
+async function fillModelMenu(id) {
   try {
     const r = await api("/api/openrouter/free-models");
-    list.innerHTML = r.models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
+    const dl = $(`dl-${id}`);
+    if (dl) dl.innerHTML = r.models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
   } catch { /* offline: you can still type a model name */ }
 }
 
-// ------------------------------------------------------------ API key lists (several keys, tried in order)
-const keySlot = (provider) => state.providers[provider]?.key_slot || provider;
-const KEY_LISTS = [
-  { el: "s-keys", slot: () => keySlot($("s-provider").value), what: "API key" },
-  { el: "s-gem-keys", slot: () => "gemini", what: "Gemini API key" },
-  { el: "s-az-keys", slot: () => "azure", what: "Speech key" },
-];
-let keyTests = {};   // slot -> [{key, ok, error}] from the last Test, to mark each key ✓ or ✕
-let newBoxes = {};   // slot -> number of empty boxes opened with "+ Add API key"
-const eye = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.5 10S4.5 4 10 4s8.5 6 8.5 6-3 6-8.5 6S1.5 10 1.5 10z"/><circle cx="10" cy="10" r="2.6"/></svg>';
-const trash = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 5.5h13M8 5.5V4h4v1.5M5.5 5.5l.8 10.5h7.4l.8-10.5M8.5 8.5v5M11.5 8.5v5"/></svg>';
-
-// One box per key: saved keys show ••••abcd (type in the box to replace it); "+ Add API key" opens an empty box.
-function renderKeyLists() {
-  for (const k of KEY_LISTS) {
-    const box = $(k.el), slot = k.slot();
-    const hints = state.settings.key_hints?.[slot] || [];
-    const tests = keyTests[slot] || [];
-    let extra = newBoxes[slot] || 0;
-    if (!hints.length && !extra) extra = 1;  // always at least one box to paste into
-    const total = hints.length + extra;
-    let html = "";
-    for (let i = 0; i < total; i++) {
-      const saved = i < hints.length;
-      const t = saved && tests.find((x) => x.key === i + 1);
-      const mark = t ? (t.ok ? " ok" : " bad") : "";
-      const role = total > 1 ? (i === 0 ? "tried first" : "backup, used if the keys above fail") : "";
-      const ph = saved ? `••••••••${hints[i].replace("…", "")}  (saved, type to replace)` : `paste your ${k.what}`;
-      html += `<div class="key-box${saved ? " saved" : " new"}${mark}" data-i="${i}" title="${t && !t.ok ? escapeHtml(t.error || "") : ""}">
-        <div class="key-label">Key ${i + 1}${role ? ` <span>· ${role}</span>` : ""}${t ? (t.ok ? ' <b class="ok">✓ works</b>' : ' <b class="bad">✕ failed</b>') : ""}</div>
-        <div class="key-field">
-          <input type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(ph)}">
-          <button class="kb" data-act="show" title="Show what you type">${eye}</button>
-          ${saved && i > 0 ? `<button class="kb" data-act="up" title="Move up: try this key earlier">↑</button>` : ""}
-          <button class="kb danger" data-act="remove" title="${saved ? "Delete this key" : "Close this box"}">${trash}</button>
-        </div></div>`;
-    }
-    html += `<button class="key-plus" data-act="plus">+ Add ${hints.length ? "another" : "an"} ${k.what}</button>`;
-    box.innerHTML = html;
-
-    box.querySelectorAll(".key-box").forEach((row) => {
-      const i = +row.dataset.i, saved = i < hints.length, input = row.querySelector("input");
-      const commit = () => {
-        const v = input.value.trim();
-        if (!v) return;
-        input.value = "";
-        if (saved) editKeys(slot, { action: "replace", index: i, key: v }, "Key replaced.");
-        else { newBoxes[slot] = Math.max(0, (newBoxes[slot] || 1) - 1); editKeys(slot, { action: "add", key: v }, "Key saved."); }
-      };
-      input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } };
-      input.onchange = commit;  // pasting and leaving the box saves it too
-      row.querySelectorAll("button[data-act]").forEach((b) => {
-        b.onclick = () => {
-          const act = b.dataset.act;
-          if (act === "show") { input.type = input.type === "password" ? "text" : "password"; b.classList.toggle("on"); input.focus(); return; }
-          if (act === "up") return editKeys(slot, { action: "up", index: i });
-          if (act === "remove") {
-            if (!saved) { newBoxes[slot] = Math.max(0, (newBoxes[slot] || 1) - 1); return renderKeyLists(); }
-            if (!confirm(`Delete key ${i + 1} (••••${hints[i].replace("…", "")})?`)) return;
-            editKeys(slot, { action: "remove", index: i }, "Key deleted.");
-          }
-        };
+let saving = Promise.resolve();
+function saveConns(kind, message) {
+  // Read what's typed right now (keys included), send the whole ordered list; a blank key keeps the saved one.
+  document.querySelectorAll(`#${CONN[kind].el} .conn`).forEach((card, i) => {
+    const k = card.querySelector('[data-f="key"]');
+    if (k && k.value.trim() && drafts[kind][i]) drafts[kind][i].key = k.value.trim();
+  });
+  const list = drafts[kind].map(({ key_hint, ...c }) => c);
+  saving = saving.then(async () => {
+    try {
+      const hadVoice = state.settings.has_voice_service;
+      const r = await api(`/api/connections/${kind}`, { method: "POST", json: { list } });
+      state.settings = r.settings;
+      const saved = Object.fromEntries((r.settings[kind] || []).map((c) => [c.id, c]));
+      drafts[kind].forEach((c, i) => {
+        if (!c.key) return;
+        c.key = ""; c.key_hint = saved[c.id]?.key_hint || "";
+        const card = document.querySelectorAll(`#${CONN[kind].el} .conn`)[i];
+        const k = card?.querySelector('[data-f="key"]');
+        if (k) { k.value = ""; k.type = "password"; k.placeholder = `••••••••${c.key_hint.replace("…", "")}  (saved, type to replace)`; }
+        toast("Key saved.");
       });
-    });
-    box.querySelector(".key-plus").onclick = () => {
-      newBoxes[slot] = (newBoxes[slot] || 0) + (hints.length || newBoxes[slot] ? 1 : 2);
-      renderKeyLists();
-      const boxes = $(k.el).querySelectorAll(".key-box.new input");
-      boxes[boxes.length - 1]?.focus();
-    };
-  }
+      if (message) toast(message);
+      updateCreateHint();
+      if (kind === "voice_services" && hadVoice !== state.settings.has_voice_service) { state.hosts.forEach((h) => { h.voice = ""; }); }
+      if (kind === "voice_services") { await loadVoices(); renderHosts(); }
+    } catch (e) { toast(e.message, 6000); }
+  });
+  return saving;
 }
 
-// Keys typed into boxes but not yet saved (when Settings closes or Test is pressed).
-async function savePendingKeys() {
-  for (const k of KEY_LISTS) {
-    const slot = k.slot(), hints = state.settings.key_hints?.[slot] || [];
-    const rows = [...$(k.el).querySelectorAll(".key-box")];
-    for (const row of rows) {
-      const v = row.querySelector("input").value.trim();
-      if (!v) continue;
-      row.querySelector("input").value = "";
-      const i = +row.dataset.i;
-      await editKeys(slot, i < hints.length ? { action: "replace", index: i, key: v } : { action: "add", key: v }, null, true);
-    }
-  }
-  newBoxes = {};
-  renderKeyLists();
+async function testConn(kind, c, card) {
+  const out = card.querySelector(".conn-out");
+  out.textContent = "Testing…";
+  await saveConns(kind);
+  const path = kind === "writers" ? `/api/test-writer/${c.id}` : `/api/test-voice-service/${c.id}`;
+  const r = await api(path, { method: "POST", json: { language: $("language").value } });
+  testMarks[c.id] = { ok: r.ok, text: r.ok ? (kind === "writers" ? `✓ Works: “${r.reply.slice(0, 40)}”` : "✓ Works.") : `✕ ${r.error.slice(0, 200)}` };
+  card.classList.toggle("ok", r.ok); card.classList.toggle("bad", !r.ok);
+  out.textContent = testMarks[c.id].text;
 }
 
-async function editKeys(slot, body, message, quiet) {
-  if ((body.action === "add" || body.action === "replace") && !body.key?.trim()) return;
-  try {
-    const r = await api(`/api/keys/${encodeURIComponent(slot)}`, { method: "POST", json: body });
-    const hadGemini = state.settings.has_gemini_key;
-    state.settings = r.settings;
-    delete keyTests[slot];
-    if (!quiet) renderKeyLists();
-    if (message) toast(message);
-    if (!hadGemini && state.settings.has_gemini_key && $("language").value === "Persian") {
-      state.hosts.forEach((h) => { h.voice = ""; });
-      await loadVoices(); renderHosts();
-    }
-  } catch (e) { toast(e.message, 6000); }
+function updateCreateHint() {
+  $("create-hint").textContent = state.settings.has_writer ? "" : "First, add an AI writer and its key in Settings.";
 }
-
-// "✓ key 1 · ✕ key 2: not accepted" after a Test, and marks on the key list.
-function showTestResult(out, slot, r, okText) {
-  keyTests[slot] = r.results || [];
-  renderKeyLists();
-  const res = r.results || [];
-  if (res.length > 1) {
-    out.textContent = res.map((x) => `${x.ok ? "✓" : "✕"} key ${x.key}`).join(" · ") + (r.ok ? "" : `: ${r.error.slice(0, 100)}`);
-  } else {
-    out.textContent = r.ok ? okText(r) : `✕ ${(r.error || "").slice(0, 160)}`;
-  }
-}
-$("s-temp").oninput = () => ($("s-temp-out").textContent = (+$("s-temp").value).toFixed(1));
 
 async function saveSettings() {
-  const payload = {
-    provider: $("s-provider").value,
-    model: $("s-model").value.trim(),
-    base_url: $("s-base").value.trim(),
-    temperature: +$("s-temp").value,
-    episodes_dir: $("s-folder").value.trim(),
-    azure_region: $("s-az-region").value.trim(),
-  };
-  const hadGemini = state.settings.has_gemini_key;
-  const hadAzure = state.settings.has_azure_key;
+  const payload = { temperature: +$("s-temp").value, episodes_dir: $("s-folder").value.trim() };
   const folderChanged = payload.episodes_dir !== state.settings.episodes_dir;
+  await saveConns("writers");
+  await saveConns("voice_services");
   const r = await api("/api/settings", { method: "POST", json: payload });
   state.settings = r.settings;
-  await savePendingKeys();  // after the provider is saved, so the AI writer's keys go to the right list
-  fillProvider(false);
-  if (!hadGemini && state.settings.has_gemini_key && $("language").value === "Persian") {
-    state.hosts.forEach((h) => { h.voice = ""; });
-    await loadVoices();
-    renderHosts();
-  }
   if (folderChanged) refreshLibrary();
-  if (!hadAzure && state.settings.has_azure_key && $("language").value === "Persian") {
-    state.hosts.forEach((h) => { if (h.voice.startsWith("piper:")) h.voice = ""; });
-    await loadVoices();
-    renderHosts();
-  }
-  const p = state.providers[state.settings.provider];
-  $("create-hint").textContent = p.needs_key && !state.settings.has_key?.[keySlot(state.settings.provider)] ? "First, add your AI provider and key in Settings." : "";
+  updateCreateHint();
 }
 
 async function closeSettings() {
   try { await saveSettings(); } catch (e) { toast(e.message); }
   $("settings").classList.add("hidden");
 }
-
-$("s-test").onclick = async () => {
-  $("s-test-out").textContent = "Testing…";
-  await saveSettings();
-  const r = await api("/api/test-llm", { method: "POST" });
-  showTestResult($("s-test-out"), keySlot(state.settings.provider), r, (x) => `✓ Connected: “${x.reply.slice(0, 40)}”`);
-};
-
-$("s-gem-test").onclick = async () => {
-  $("s-gem-out").textContent = "Testing…";
-  await saveSettings();
-  const r = await api("/api/test-gemini-voice", { method: "POST" });
-  showTestResult($("s-gem-out"), "gemini", r, () => "✓ Gemini voices work.");
-};
-
-$("s-az-test").onclick = async () => {
-  $("s-az-out").textContent = "Testing…";
-  await saveSettings();
-  const r = await api("/api/test-azure", { method: "POST" });
-  showTestResult($("s-az-out"), "azure", r, () => "✓ Azure works. Dilara and Farid are ready.");
-};
 
 boot().catch((e) => toast(e.message, 8000));
 

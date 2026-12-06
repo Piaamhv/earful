@@ -362,23 +362,22 @@ input[type=range]::-webkit-slider-thumb {
 .job-listen.on { background: var(--accent); color: #fff; }
 .job-listen-note { color: var(--muted); font-size: 11px; }
 
-/* API keys: one box per key, "+ Add API key" opens another. Key 1 is tried first. */
-.keys-row { flex-direction: column; align-items: stretch; gap: 8px; }
-.keys-row > span { font-weight: 500; }
-.key-list { display: flex; flex-direction: column; gap: 8px; }
-.key-box { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px 8px 7px 12px; transition: border-color 0.15s, box-shadow 0.15s; }
-.key-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.key-box.ok { border-color: color-mix(in srgb, #2a9d55 55%, transparent); }
-.key-box.bad { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
-.key-label { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 2px; }
-.key-label span { text-transform: none; font-weight: 400; letter-spacing: 0; }
-.key-label b { text-transform: none; letter-spacing: 0; }
-.key-label b.ok { color: #2a9d55; } .key-label b.bad { color: var(--danger); }
-.key-field { display: flex; align-items: center; gap: 4px; }
-.key-field input { flex: 1; min-width: 0; text-align: left !important; max-width: none !important; font: 14px ui-monospace, "SF Mono", Menlo, monospace; padding: 4px 0; }
-.key-box.saved input::placeholder { color: var(--text); opacity: 0.75; }
+/* Connections (AI writers, voice services): one complete box each, tried from the top */
+.conn-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+.conn { border: 1px solid transparent; transition: border-color 0.15s; }
+.conn.ok { border-color: color-mix(in srgb, #2a9d55 55%, transparent); }
+.conn.bad { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.conn-head { display: flex; align-items: center; gap: 8px; padding: 10px 0 8px; border-bottom: 1px solid var(--line); }
+.conn-n { width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; flex: none; }
+.conn-role { color: var(--muted); font-size: 12px; flex: 1; }
+.conn-tools { display: flex; gap: 2px; }
+.conn .row + .row, .conn-head + .row { border-top: 1px solid var(--line); }
+.conn-head + .row { border-top: 0; }
+.conn .row.between > .conn-out { font-size: 12px; overflow-wrap: anywhere; white-space: normal; flex: 1; min-width: 0; }
+.key-field { display: flex; align-items: center; gap: 4px; flex: 1; justify-content: flex-end; max-width: 70%; }
+.key-field input { flex: 1; min-width: 0; max-width: none !important; font: 13px ui-monospace, "SF Mono", Menlo, monospace; }
 .kb { border: 0; background: none; color: var(--muted); width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; cursor: default; font-size: 14px; flex: none; }
 .kb:hover, .kb.on { background: var(--line); color: var(--text); }
 .kb.danger:hover { color: var(--danger); }
-.key-plus { align-self: flex-start; border: 1.5px dashed var(--line); background: none; color: var(--accent); border-radius: 10px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: default; width: 100%; text-align: left; }
+.key-plus { border: 1.5px dashed var(--line); background: none; color: var(--accent); border-radius: var(--radius); padding: 12px 16px; font-size: 14px; font-weight: 600; cursor: default; width: 100%; text-align: left; }
 .key-plus:hover { border-color: var(--accent); background: var(--accent-soft); }

@@ -1,5 +1,27 @@
 # Earful changelog
 
+## 0.9.0 (2026-12-06)
+
+**New: backups that can be a different provider**
+- **AI writer:** every box is a complete connection: **provider, model, address and API key**. Add as many as you like with **+ Add a backup AI writer**, e.g. Google Gemini first and OpenAI second, or a paid model first and "OpenRouter, free models" as the backup.
+- **Online voices:** every box is a voice service: **Google Gemini, OpenAI, ElevenLabs or Microsoft Azure**, with its own key (and region for Azure). Add backups with **+ Add a backup voice service**.
+- Box 1 is used for every request (every script call, every spoken line). Box 2 is used only when box 1 fails (key refused, over its limit, busy, down, model missing), then box 3. The next request starts with box 1 again.
+- When a backup voice service reads a line, it uses a **similar voice**: same gender, and always the same stand-in for the same host, so the two hosts still sound different.
+- Each box has its own **Test** button (✓ works / ✕ and the reason), **↑** to move it up and a bin to remove it. Box changes save as you go.
+- The episode card says when Earful switches, e.g. "voice 1 (Google Gemini) failed, trying 2 (OpenAI)…".
+- If every box fails, the message lists each one and why.
+
+**New voice services**
+- **OpenAI** voices (gpt-4o-mini-tts, 13 voices such as Coral, Nova, Ash, Onyx), acted out with the line's tone.
+- **ElevenLabs** voices (eleven_v3 by default, 70+ languages including Persian), with tone tags such as [excited].
+- **Azure** now also offers multilingual voices (Ava, Andrew, Emma, Brian) for languages other than Persian.
+- Host voice menus list the voices of the services in your list, in your order.
+
+**Changed**
+- Settings: the separate "Gemini voices" and "Persian voices online (Azure)" sections are replaced by **Online voices**.
+- Your existing settings carry over: each saved AI-writer key becomes a writer box, and your Gemini and Azure keys become voice-service boxes.
+
+
 ## 0.8.1 (2026-12-06)
 
 **Easier API keys in Settings**

@@ -1,19 +1,17 @@
 """Voices. Local: Kokoro (natural neural voices, 9 languages); for Persian, Ava (fast, natural) and
 Chatterbox with Gooya's Persian weights (most natural, emotional, can copy a voice from a clip),
-plus Piper (basic offline Persian). Online, optional: Microsoft Azure's Persian voices (Dilara, Farid);
-only the line of script being spoken is sent, with your own Azure key."""
+plus Piper (basic offline Persian). Online, optional: Gemini, OpenAI, ElevenLabs and Azure voices
+(online_voices.py); only the line of script being spoken is sent, with your own keys."""
 from __future__ import annotations
 
 import re
 import threading
 import time
-from xml.sax.saxutils import escape
 
 import numpy as np
 import requests
 
-from . import gemini_tts, jobctl, localtts
-from .keys import AZURE, key_problem, keys_for, label
+from . import jobctl, localtts, online_voices
 from .config import KOKORO_MODEL, KOKORO_MODEL_URL, KOKORO_VOICES, KOKORO_VOICES_URL, MODELS_DIR, load_settings
 
 SAMPLE_RATE = 24_000
@@ -203,72 +201,9 @@ def piper_say(text: str, vid: str, speed: float = 1.0) -> np.ndarray:
     return np.concatenate(pieces) if pieces else np.zeros(1, dtype=np.float32)
 
 
-# ---------------------------------------------------------------- Microsoft Azure (natural Persian, online)
-AZURE_VOICES = {  # id -> display name
-    "fa-IR-DilaraNeural": "Dilara (female, natural)",
-    "fa-IR-FaridNeural": "Farid (male, natural)",
-}
-# Persian Azure voices have no speaking styles, so tone is carried by prosody: rate %, pitch %, volume %.
-AZURE_TONE = {
-    "neutral": (0, 0, 0), "excited": (6, 6, 6), "surprised": (3, 9, 4), "amused": (3, 4, 2),
-    "curious": (1, 4, 0), "warm": (-2, 1, -2), "thoughtful": (-6, -3, -4), "serious": (-4, -4, 0),
-}
-
-
-class VoiceSetupError(RuntimeError):
-    pass
-
-
-def azure_ready(settings: dict | None = None) -> bool:
-    s = settings or load_settings()
-    return bool(keys_for(s, AZURE)) and bool(s.get("azure_region"))
-
-
-def azure_say(text: str, vid: str, speed: float = 1.0, tone: str | None = None, only_key: str | None = None) -> np.ndarray:
-    s = load_settings()
-    if not azure_ready(s):
-        raise VoiceSetupError("To use Dilara or Farid, add your Azure Speech key and region in Settings.")
-    rate, pitch, volume = AZURE_TONE.get(tone or "neutral", AZURE_TONE["neutral"])
-    rate += round((speed - 1) * 100)
-    ssml = (
-        "<speak version='1.0' xml:lang='fa-IR'>"
-        f"<voice name='{vid}'><prosody rate='{rate:+d}%' pitch='{pitch:+d}%' volume='{volume:+d}%'>"
-        f"{escape(clean_for_speech(text))}</prosody></voice></speak>"
-    )
-    url = f"https://{s['azure_region'].strip().lower()}.tts.speech.microsoft.com/cognitiveservices/v1"
-    keys = [only_key] if only_key else keys_for(s, AZURE)  # key 1 first; the next one only when it fails
-    last = ""
-    for attempt in range(4):
-        all_wrong = True
-        for i, key in enumerate(keys):
-            headers = {
-                "Ocp-Apim-Subscription-Key": key,
-                "Content-Type": "application/ssml+xml",
-                "X-Microsoft-OutputFormat": "raw-24khz-16bit-mono-pcm",  # same rate as the rest of Earful
-                "User-Agent": "Earful",
-            }
-            try:
-                r = requests.post(url, data=ssml.encode("utf-8"), headers=headers, timeout=60)
-            except requests.RequestException as exc:
-                last, all_wrong = f"Couldn't reach Azure ({exc}). Check your internet connection.", False
-                break
-            if r.status_code < 400:
-                pcm = np.frombuffer(r.content, dtype="<i2").astype(np.float32) / 32768.0
-                return np.concatenate([pcm, np.zeros(int(0.08 * SAMPLE_RATE), dtype=np.float32)])
-            if not key_problem(r.status_code, r.text):
-                raise VoiceSetupError(f"Azure said: HTTP {r.status_code} {r.text[:200]}")
-            wrong = r.status_code in (401, 403)
-            all_wrong = all_wrong and wrong
-            last = "Azure didn't accept the key" if wrong else "Azure is busy right now"
-            if i + 1 < len(keys):
-                why = "wasn't accepted" if wrong else "is busy or over its limit"
-                jobctl.status(f"· Azure {label(i, len(keys))} {why}, trying key {i + 2}…")
-        if all_wrong and last:
-            raise VoiceSetupError(("None of your Azure keys was accepted" if len(keys) > 1 else "Azure didn't accept the key")
-                                  + ". Check the Azure Speech keys and region in Settings.")
-        if attempt < 3:
-            jobctl.wait(2 * (attempt + 1))
-    raise VoiceSetupError((last or "Azure is busy right now") + ". Try again in a minute.")
+# ---------------------------------------------------------------- online voices (Gemini, OpenAI, ElevenLabs, Azure)
+# They live in online_voices.py: tried in the order of your list in Settings, with automatic backup.
+VoiceSetupError = online_voices.VoiceSetupError
 
 
 # ---------------------------------------------------------------- shared
@@ -280,20 +215,18 @@ LANGUAGE_VOICES = {
 
 
 def persian_voices() -> list[dict]:
-    """Best first: Gemini (most expressive) when there's a key, local Ava and Chatterbox, Azure, basic Piper."""
+    """Best first: your online voice services (most expressive), local Ava and Chatterbox, basic Piper."""
     def note(engine: str) -> str:
         return "" if localtts.installed(engine) else f" · installs {localtts.ENGINES[engine]['size']} first"
 
-    out = [{"id": "ava:ava", "label": f"Ava · natural, fast{note('ava')}", "language": "Persian", "engine": "ava",
-            "ready": localtts.installed("ava")}]
+    local = [{"id": "ava:ava", "label": f"Ava · natural, fast{note('ava')}", "language": "Persian", "engine": "ava",
+              "ready": localtts.installed("ava")}]
     for stem, label in localtts.chatterbox_voices():
-        out.append({"id": f"chatterbox:{stem}", "label": f"{label} · Chatterbox, most natural{note('chatterbox')}",
-                    "language": "Persian", "engine": "chatterbox", "ready": localtts.installed("chatterbox")})
-    gemini = gemini_tts.voices("Persian")
-    out = (gemini + out) if gemini_tts.ready() else (out + gemini)
-    out += [{"id": f"azure:{vid}", "label": f"{name}, online (Azure key)", "language": "Persian", "engine": "azure",
-             "ready": azure_ready()}
-            for vid, name in AZURE_VOICES.items()]
+        local.append({"id": f"chatterbox:{stem}", "label": f"{label} · Chatterbox, most natural{note('chatterbox')}",
+                      "language": "Persian", "engine": "chatterbox", "ready": localtts.installed("chatterbox")})
+    online = online_voices.voices_for("Persian")
+    ready = [v for v in online if v["ready"]]
+    out = ready + local + [v for v in online if not v["ready"]]
     out += [{"id": f"piper:{vid}", "label": f"{name} (offline, basic)", "language": "Persian", "engine": "piper", "ready": True}
             for vid, (_, name) in PIPER_VOICES.items()]
     return out
@@ -306,29 +239,29 @@ def list_voices(language: str | None = None) -> list[dict]:
     voices = kokoro_voices()
     prefixes = LANGUAGE_VOICES.get(language or "")
     local = [v for v in voices if v["id"][0] in prefixes] if prefixes else voices
-    return local + gemini_tts.voices(language)  # Gemini speaks every language, online
+    online = online_voices.voices_for(language)
+    return [v for v in online if v["ready"]] + local + [v for v in online if not v["ready"]]
 
 
-PERSIAN_PREFIXES = ("ava:", "chatterbox:", "piper:", "azure:")
-ONLINE_PREFIXES = ("gemini:",)  # speak any language
+PERSIAN_PREFIXES = ("ava:", "chatterbox:", "piper:")
 
 
 def is_persian_voice(voice: str) -> bool:
-    return voice.startswith(PERSIAN_PREFIXES)
+    return voice.startswith(PERSIAN_PREFIXES) or voice.startswith("azure:fa-IR")
 
 
 def is_kokoro_voice(voice: str) -> bool:
-    return not voice.startswith(PERSIAN_PREFIXES + ONLINE_PREFIXES)
+    return not voice.startswith(PERSIAN_PREFIXES) and not online_voices.is_online(voice)
 
 
 def takes_tone(voice: str) -> bool:
     """Voices that act out the tone themselves (the rest get it through pace and loudness)."""
-    return voice.startswith(("azure:", "chatterbox:", "gemini:"))
+    return voice.startswith("chatterbox:") or online_voices.is_online(voice)
 
 
 def speak(text: str, voice: str, speed: float = 1.0, tone: str | None = None, language: str | None = None) -> np.ndarray:
-    if voice.startswith("gemini:"):
-        return gemini_tts.say(clean_for_speech(text), voice.split(":", 1)[1], SAMPLE_RATE, speed=speed, tone=tone, language=language)
+    if online_voices.is_online(voice):  # Gemini, OpenAI, ElevenLabs, Azure: your list, with backup
+        return online_voices.speak(clean_for_speech(text), voice, speed=speed, tone=tone, language=language)
     if voice.startswith("ava:"):
         return localtts.say("ava", clean_for_speech(text), SAMPLE_RATE, speed=speed)
     if voice.startswith("chatterbox:"):
@@ -340,8 +273,6 @@ def speak(text: str, voice: str, speed: float = 1.0, tone: str | None = None, la
             pieces.append(localtts.say("chatterbox", chunk, SAMPLE_RATE, speed=speed, tone=tone, ref=ref))
             pieces.append(np.zeros(int(0.1 * SAMPLE_RATE), dtype=np.float32))
         return np.concatenate(pieces) if pieces else np.zeros(1, dtype=np.float32)
-    if voice.startswith("azure:"):
-        return azure_say(text, voice.split(":", 1)[1], speed, tone)
     if voice.startswith("piper:"):
         return piper_say(text, voice.split(":", 1)[1], speed)
     return kokoro_say(text, voice, speed)
@@ -349,10 +280,9 @@ def speak(text: str, voice: str, speed: float = 1.0, tone: str | None = None, la
 
 def ensure_ready(voice_ids, progress=None) -> None:
     """Install or download whatever these voices need, before recording starts."""
-    if any(v.startswith("azure:") for v in voice_ids) and not azure_ready():
-        raise VoiceSetupError("To use Dilara or Farid, add your Azure Speech key and region in Settings.")
-    if any(v.startswith("gemini:") for v in voice_ids) and not gemini_tts.ready():
-        raise VoiceSetupError("Gemini voices need a Google Gemini API key. Add it in Settings.")
+    if any(online_voices.is_online(v) for v in voice_ids) and not online_voices.ready():
+        raise VoiceSetupError("Online voices need a voice service. Add one in Settings → Online voices "
+                              "(Google Gemini, OpenAI, ElevenLabs or Azure), with its API key.")
     if any(is_kokoro_voice(v) for v in voice_ids) and not kokoro_ready():
         download_kokoro(progress)
     for engine in ("ava", "chatterbox"):
