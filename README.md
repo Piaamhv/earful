@@ -7,7 +7,7 @@
 ## How it works
 
 1. **You** type a topic, and can add PDFs, links or notes.
-2. **An AI writer** (your choice: OpenAI, Claude, Gemini, OpenRouter, or Ollama on your Mac) plans the episode, then writes it section by section.
+2. **An AI writer** (your choice: OpenAI, Claude, Gemini, OpenRouter, OpenRouter's **free models**, or Ollama on your Mac) plans the episode, then writes it section by section.
 3. **Voices** read the script: Kokoro (natural voices in 9 languages, on your Mac), or Gemini voices (the most expressive: they act out every line, in Persian and 100+ languages, with your Gemini key). For Persian there are also local voices Ava and Chatterbox Persian (free, offline), optional Microsoft Azure voices and basic Piper voices.
 4. **You get** an MP3/M4A and a transcript in `~/Music/Earful`.
 
@@ -15,7 +15,7 @@
 
 1. Unzip this folder.
 2. Open **Terminal**, type `bash ` (with a space), drag `install.sh` into the window, and press Enter.
-3. Earful opens. Click **Settings**, pick your AI provider, and paste your API key.
+3. Earful opens. Click **Settings**, pick your AI provider, and paste your API key. For a free start, pick **OpenRouter, free models** and paste a free key from openrouter.ai/settings/keys.
 
 After that, open Earful from Launchpad or Spotlight like any app. You can delete the unzipped folder.
 
@@ -51,7 +51,8 @@ Now nothing leaves your Mac. With 32 GB of RAM or more, try a bigger model like 
 
 ## Good to know
 
-- **Privacy:** your API key is saved in `~/Library/Application Support/Earful/settings.json`, readable only by your user account. Your material is sent only to the AI provider you picked.
+- **Several API keys:** each service (AI writer, Gemini voices, Azure) takes a list of keys. Earful always tries key 1 first and uses key 2 only when key 1 fails for that request (not accepted, over its limit, busy), then key 3. Reorder them with ↑; **Test** checks each key and marks it ✓ or ✕.
+- **Privacy:** your API keys are saved in `~/Library/Application Support/Earful/settings.json`, readable only by your user account. Your material is sent only to the AI provider you picked.
 - **Logs:** `~/Library/Logs/Earful.log`
 - **Gemini voices** use Google's Gemini 3.8 Flash TTS with your Gemini API key (Settings → Gemini voices; the AI writer's Gemini key works too). Only the line being spoken is sent to Google. On the paid tier a 10-minute episode costs roughly $0.10–0.20.
 - **Local Persian voices** install the first time you use them (Settings → Persian voices on your Mac): **Ava** ([Ava-82M](https://huggingface.co/xmanii/Ava-82M), Apache-2.0, about 1.5 GB) and **Chatterbox Persian** (Chatterbox + [Gooya-Bozorg v1.5](https://huggingface.co/Reza2kn/Gooya-Bozorg-v1.5), about 5 GB). Gooya's weights are licensed CC BY-NC: fine for personal use, not for commercial episodes. Chatterbox can speak in any voice from a 5–15 second clip; only use voices you have permission to copy.

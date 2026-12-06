@@ -51,7 +51,8 @@ async function boot() {
   renderHosts();
   await refreshLibrary();
   pollJobs();
-  if (!b.settings.has_key?.[b.settings.provider] && b.providers[b.settings.provider]?.needs_key) {
+  const slot0 = b.providers[b.settings.provider]?.key_slot || b.settings.provider;
+  if (!b.settings.has_key?.[slot0] && b.providers[b.settings.provider]?.needs_key) {
     $("create-hint").textContent = "First, add your AI provider and key in Settings.";
   }
 }
@@ -828,12 +829,9 @@ function openSettings() {
   $("s-folder").value = s.episodes_dir;
   $("s-test-out").textContent = "Your key stays on this Mac.";
   $("s-az-region").value = s.azure_region || "";
-  $("s-az-key").value = "";
-  $("s-az-key").placeholder = s.has_azure_key ? "Saved ✓ (type to replace)" : "paste Key 1";
   $("s-az-out").textContent = "Used only for Persian voices Dilara and Farid.";
-  $("s-gem-key").value = "";
-  $("s-gem-key").placeholder = s.has_gemini_key ? "Saved ✓ (type to replace)" : "paste your Gemini API key";
   $("s-gem-out").textContent = "Hosts act out every line: excitement, surprise, warmth.";
+  renderKeyLists();
   $("settings").classList.remove("hidden");
   watchEngines();
 }
@@ -844,11 +842,89 @@ function fillProvider(resetToPreset) {
   const sameAsSaved = id === state.settings.provider && !resetToPreset;
   $("s-model").value = sameAsSaved ? state.settings.model : p.model;
   $("s-base").value = sameAsSaved ? state.settings.base_url : p.base_url;
-  $("s-key").value = "";
-  const hasKey = state.settings.has_key?.[id];
-  $("s-key").placeholder = p.needs_key ? (hasKey ? "Saved ✓ (type to replace)" : "paste your key") : "not needed";
+  $("s-keys-row").classList.toggle("hidden", !p.needs_key);
+  $("s-free-note").hidden = !p.free;
+  renderKeyLists();
+  fillModelMenu(id);
 }
 $("s-provider").onchange = () => fillProvider(true);
+
+// The Model menu: for OpenRouter's free option, the free models available right now.
+async function fillModelMenu(provider) {
+  const list = $("s-model-list");
+  list.innerHTML = "";
+  if (!state.providers[provider]?.free) return;
+  try {
+    const r = await api("/api/openrouter/free-models");
+    list.innerHTML = r.models.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join("");
+  } catch { /* offline: you can still type a model name */ }
+}
+
+// ------------------------------------------------------------ API key lists (several keys, tried in order)
+const keySlot = (provider) => state.providers[provider]?.key_slot || provider;
+const KEY_LISTS = [
+  { el: "s-keys", input: "s-key", slot: () => keySlot($("s-provider").value), placeholder: "paste a key" },
+  { el: "s-gem-keys", input: "s-gem-key", slot: () => "gemini", placeholder: "paste a Gemini API key" },
+  { el: "s-az-keys", input: "s-az-key", slot: () => "azure", placeholder: "paste a Speech key" },
+];
+let keyTests = {};  // slot -> [{key, ok}] from the last Test, to mark each key ✓ or ✕
+
+function renderKeyLists() {
+  for (const k of KEY_LISTS) {
+    const box = $(k.el), slot = k.slot();
+    const hints = state.settings.key_hints?.[slot] || [];
+    const typed = $(k.input)?.value || "";
+    const tests = keyTests[slot] || [];
+    box.innerHTML = hints.map((h, i) => {
+      const t = tests.find((x) => x.key === i + 1);
+      const mark = t ? (t.ok ? " ok" : " bad") : "";
+      const tag = hints.length > 1 ? (i === 0 ? "tried first" : "if the one above fails") : "";
+      return `<div class="key-item${mark}" data-i="${i}" title="${t && !t.ok ? escapeHtml(t.error || "") : ""}">
+        <span class="key-n">${i + 1}</span><span class="key-hint">••••${escapeHtml(h.replace("…", ""))}</span><span class="key-tag">${tag}</span>
+        ${i > 0 ? `<button data-act="up" title="Try this key first">↑</button>` : ""}<button data-act="remove" title="Remove this key">✕</button></div>`;
+    }).join("") + `<div class="key-add"><input id="${k.input}" type="password" autocomplete="off" placeholder="${hints.length ? "add another key (used if the ones above fail)" : k.placeholder}"><button class="secondary" data-act="add">Add</button></div>`;
+    $(k.input).value = typed;
+    $(k.input).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); editKeys(slot, { action: "add", key: $(k.input).value }); } };
+    box.querySelectorAll("button[data-act]").forEach((b) => {
+      b.onclick = () => {
+        const act = b.dataset.act;
+        if (act === "add") return editKeys(slot, { action: "add", key: $(k.input).value });
+        const i = +b.closest(".key-item").dataset.i;
+        if (act === "remove" && !confirm(`Remove key ${i + 1} (••••${hints[i].replace("…", "")})?`)) return;
+        editKeys(slot, { action: act, index: i });
+      };
+    });
+  }
+}
+
+async function editKeys(slot, body) {
+  if (body.action === "add" && !body.key?.trim()) return;
+  try {
+    const r = await api(`/api/keys/${encodeURIComponent(slot)}`, { method: "POST", json: body });
+    const hadGemini = state.settings.has_gemini_key;
+    state.settings = r.settings;
+    delete keyTests[slot];
+    for (const k of KEY_LISTS) if (k.slot() === slot && $(k.input)) $(k.input).value = "";
+    renderKeyLists();
+    if (body.action === "add") toast("Key added.");
+    if (!hadGemini && state.settings.has_gemini_key && $("language").value === "Persian") {
+      state.hosts.forEach((h) => { h.voice = ""; });
+      await loadVoices(); renderHosts();
+    }
+  } catch (e) { toast(e.message, 6000); }
+}
+
+// "✓ key 1 · ✕ key 2: not accepted" after a Test, and marks on the key list.
+function showTestResult(out, slot, r, okText) {
+  keyTests[slot] = r.results || [];
+  renderKeyLists();
+  const res = r.results || [];
+  if (res.length > 1) {
+    out.textContent = res.map((x) => `${x.ok ? "✓" : "✕"} key ${x.key}`).join(" · ") + (r.ok ? "" : `: ${r.error.slice(0, 100)}`);
+  } else {
+    out.textContent = r.ok ? okText(r) : `✕ ${(r.error || "").slice(0, 160)}`;
+  }
+}
 $("s-temp").oninput = () => ($("s-temp-out").textContent = (+$("s-temp").value).toFixed(1));
 
 async function saveSettings() {
@@ -868,11 +944,7 @@ async function saveSettings() {
   const folderChanged = payload.episodes_dir !== state.settings.episodes_dir;
   const r = await api("/api/settings", { method: "POST", json: payload });
   state.settings = r.settings;
-  $("s-key").value = "";
-  $("s-az-key").value = "";
-  $("s-az-key").placeholder = state.settings.has_azure_key ? "Saved ✓ (type to replace)" : "paste Key 1";
-  $("s-gem-key").value = "";
-  $("s-gem-key").placeholder = state.settings.has_gemini_key ? "Saved ✓ (type to replace)" : "paste your Gemini API key";
+  for (const k of KEY_LISTS) if ($(k.input)) $(k.input).value = "";
   fillProvider(false);
   if (!hadGemini && state.settings.has_gemini_key && $("language").value === "Persian") {
     state.hosts.forEach((h) => { h.voice = ""; });
@@ -886,7 +958,7 @@ async function saveSettings() {
     renderHosts();
   }
   const p = state.providers[state.settings.provider];
-  $("create-hint").textContent = p.needs_key && !state.settings.has_key?.[state.settings.provider] ? "First, add your AI provider and key in Settings." : "";
+  $("create-hint").textContent = p.needs_key && !state.settings.has_key?.[keySlot(state.settings.provider)] ? "First, add your AI provider and key in Settings." : "";
 }
 
 async function closeSettings() {
@@ -898,21 +970,21 @@ $("s-test").onclick = async () => {
   $("s-test-out").textContent = "Testing…";
   await saveSettings();
   const r = await api("/api/test-llm", { method: "POST" });
-  $("s-test-out").textContent = r.ok ? `✓ Connected: “${r.reply.slice(0, 40)}”` : `✕ ${r.error.slice(0, 120)}`;
+  showTestResult($("s-test-out"), keySlot(state.settings.provider), r, (x) => `✓ Connected: “${x.reply.slice(0, 40)}”`);
 };
 
 $("s-gem-test").onclick = async () => {
   $("s-gem-out").textContent = "Testing…";
   await saveSettings();
   const r = await api("/api/test-gemini-voice", { method: "POST" });
-  $("s-gem-out").textContent = r.ok ? "✓ Gemini voices work." : `✕ ${r.error.slice(0, 160)}`;
+  showTestResult($("s-gem-out"), "gemini", r, () => "✓ Gemini voices work.");
 };
 
 $("s-az-test").onclick = async () => {
   $("s-az-out").textContent = "Testing…";
   await saveSettings();
   const r = await api("/api/test-azure", { method: "POST" });
-  $("s-az-out").textContent = r.ok ? "✓ Azure works. Dilara and Farid are ready." : `✕ ${r.error.slice(0, 140)}`;
+  showTestResult($("s-az-out"), "azure", r, () => "✓ Azure works. Dilara and Farid are ready.");
 };
 
 boot().catch((e) => toast(e.message, 8000));

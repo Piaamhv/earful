@@ -361,3 +361,18 @@ input[type=range]::-webkit-slider-thumb {
 .job-listen { border: 0; background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; cursor: default; }
 .job-listen.on { background: var(--accent); color: #fff; }
 .job-listen-note { color: var(--muted); font-size: 11px; }
+
+/* Ordered API key lists: key 1 is tried first, the next only when it fails */
+.keys-row { align-items: flex-start; }
+.keys-row > span { padding-top: 6px; white-space: nowrap; }
+.key-list { flex: 1; display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 0; }
+.key-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; background: var(--fill, rgba(127,127,127,.08)); font-size: 13px; }
+.key-n { font-weight: 700; min-width: 1.2em; text-align: center; }
+.key-hint { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; flex: 1; }
+.key-tag { font-size: 11px; color: var(--muted, #888); }
+.key-item button { border: 0; background: none; cursor: pointer; color: var(--muted, #888); font-size: 13px; padding: 2px 5px; border-radius: 5px; }
+.key-item button:hover { background: rgba(127,127,127,.18); color: inherit; }
+.key-item.ok .key-hint::after { content: " ✓"; color: #2a9d55; }
+.key-item.bad .key-hint::after { content: " ✕"; color: #d33; }
+.key-add { display: flex; gap: 6px; }
+.key-add input { flex: 1; min-width: 0; text-align: left; border-bottom: 1px solid var(--line); padding: 4px 2px; }

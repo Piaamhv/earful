@@ -1,5 +1,21 @@
 # Earful changelog
 
+## 0.8.0 (2026-12-06)
+
+**New: several API keys per service, with automatic switching**
+- Settings now takes a **list of keys** for the AI writer, Gemini voices and Azure voices. Add as many as you like, remove them, and reorder them with ↑.
+- **Key 1 is always tried first.** Earful uses key 2 only when key 1 fails for that request (key not accepted, over its limit or out of quota, or the service is busy), then key 3, and so on. The next request starts with key 1 again.
+- The episode card says when it switches, e.g. "Gemini key 1 is over its limit or busy, trying key 2…".
+- If every key is refused, you get one clear message ("None of your keys was accepted") instead of retries. If every key is busy, Earful waits and goes round again.
+- **Test** checks each key on its own and marks it ✓ or ✕ in the list.
+- Keys never go to the app's page: it only sees the last 4 characters (••••abcd). Keys saved by older versions are kept as key 1.
+
+**New: OpenRouter's free models**
+- New AI writer provider **"OpenRouter, free models"**: $0 per request, with a free key from openrouter.ai/settings/keys. It shares your OpenRouter keys.
+- The default model is **openrouter/free**, which lets OpenRouter pick a free model for each request. The Model field also lists every free model available right now. If the one you chose is busy, another free model answers.
+- Free accounts get about 50 requests a day (20 a minute), and an episode uses several. When that runs out, Earful says so plainly.
+
+
 ## 0.7.1 (2026-12-05)
 
 **Fixed**

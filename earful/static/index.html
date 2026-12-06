@@ -213,22 +213,23 @@
       <div class="group-title">AI writer</div>
       <div class="card">
         <div class="row between"><span>Provider</span><select id="s-provider"></select></div>
-        <div class="row between"><span>Model</span><input id="s-model" placeholder="model name"></div>
-        <div class="row between"><span>API key</span><input id="s-key" type="password" placeholder="paste your key"></div>
+        <div class="row between"><span>Model</span><input id="s-model" placeholder="model name" list="s-model-list"><datalist id="s-model-list"></datalist></div>
+        <div class="row keys-row" id="s-keys-row"><span>API keys</span><div class="key-list" id="s-keys"></div></div>
         <div class="row between"><span>Address</span><input id="s-base" placeholder="https://…/v1"></div>
         <div class="row between"><span>Creativity</span><span class="slider-wrap"><input type="range" id="s-temp" min="0" max="1.2" step="0.1"><output id="s-temp-out"></output></span></div>
         <div class="row between"><span class="muted" id="s-test-out">Your key stays on this Mac.</span><button class="secondary" id="s-test">Test</button></div>
       </div>
-      <p class="footnote">For a fully offline setup, install Ollama, run <code>ollama pull llama3.1:8b</code>, and pick “Ollama (local)”.</p>
+      <p class="footnote" id="s-free-note" hidden>Free models cost nothing: get a free key at openrouter.ai/settings/keys. “Any free model” lets OpenRouter pick one for each request; you can also pick a specific free model from the Model menu (if it's busy, another free model answers). Free accounts get about 50 requests a day, which is a few episodes.</p>
+      <p class="footnote">You can add several keys. Earful always tries key 1 first and uses key 2 only when key 1 fails (not accepted, over its limit, busy), then key 3, and so on. For a fully offline setup, install Ollama, run <code>ollama pull llama3.1:8b</code>, and pick “Ollama (local)”.</p>
     </div>
 
     <div class="group">
       <div class="group-title">Gemini voices <span class="muted">most expressive · Persian and 100+ languages · online</span></div>
       <div class="card">
-        <div class="row between"><span>Gemini key</span><input id="s-gem-key" type="password" placeholder="paste your Gemini API key"></div>
+        <div class="row keys-row"><span>Gemini keys</span><div class="key-list" id="s-gem-keys"></div></div>
         <div class="row between"><span class="muted" id="s-gem-out">Hosts act out every line: excitement, surprise, warmth.</span><button class="secondary" id="s-gem-test">Test</button></div>
       </div>
-      <p class="footnote">Uses Google's Gemini 3.8 Flash TTS with the same key as the Gemini AI writer (get one free at aistudio.google.com). Only the line being spoken is sent to Google. Roughly $0.10–0.20 per 10-minute episode on the paid tier.</p>
+      <p class="footnote">Uses Google's Gemini 3.8 Flash TTS with the same keys as the Gemini AI writer. Key 1 is tried first for every line; the next key only when it fails (get one free at aistudio.google.com). Only the line being spoken is sent to Google. Roughly $0.10–0.20 per 10-minute episode on the paid tier.</p>
     </div>
 
     <div class="group">
@@ -251,7 +252,7 @@
       <div class="group-title">Persian voices online <span class="muted">Microsoft Azure, optional</span></div>
       <div class="card">
         <div class="row between"><span>Region</span><input id="s-az-region" placeholder="e.g. westeurope"></div>
-        <div class="row between"><span>Speech key</span><input id="s-az-key" type="password" placeholder="paste Key 1"></div>
+        <div class="row keys-row"><span>Speech keys</span><div class="key-list" id="s-az-keys"></div></div>
         <div class="row between"><span class="muted" id="s-az-out">Used only for Persian voices Dilara and Farid.</span><button class="secondary" id="s-az-test">Test</button></div>
       </div>
       <p class="footnote">In the Azure portal, create a “Speech” resource (the free tier gives 500,000 characters a month, several episodes), then copy its Key 1 and Region here. Only the lines being spoken are sent to Azure.</p>

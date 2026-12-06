@@ -13,6 +13,7 @@ import numpy as np
 import requests
 
 from . import gemini_tts, jobctl, localtts
+from .keys import AZURE, key_problem, keys_for, label
 from .config import KOKORO_MODEL, KOKORO_MODEL_URL, KOKORO_VOICES, KOKORO_VOICES_URL, MODELS_DIR, load_settings
 
 SAMPLE_RATE = 24_000
@@ -220,10 +221,10 @@ class VoiceSetupError(RuntimeError):
 
 def azure_ready(settings: dict | None = None) -> bool:
     s = settings or load_settings()
-    return bool(s.get("azure_key")) and bool(s.get("azure_region"))
+    return bool(keys_for(s, AZURE)) and bool(s.get("azure_region"))
 
 
-def azure_say(text: str, vid: str, speed: float = 1.0, tone: str | None = None) -> np.ndarray:
+def azure_say(text: str, vid: str, speed: float = 1.0, tone: str | None = None, only_key: str | None = None) -> np.ndarray:
     s = load_settings()
     if not azure_ready(s):
         raise VoiceSetupError("To use Dilara or Farid, add your Azure Speech key and region in Settings.")
@@ -235,30 +236,39 @@ def azure_say(text: str, vid: str, speed: float = 1.0, tone: str | None = None) 
         f"{escape(clean_for_speech(text))}</prosody></voice></speak>"
     )
     url = f"https://{s['azure_region'].strip().lower()}.tts.speech.microsoft.com/cognitiveservices/v1"
-    headers = {
-        "Ocp-Apim-Subscription-Key": s["azure_key"].strip(),
-        "Content-Type": "application/ssml+xml",
-        "X-Microsoft-OutputFormat": "raw-24khz-16bit-mono-pcm",  # same rate as the rest of Earful
-        "User-Agent": "Earful",
-    }
+    keys = [only_key] if only_key else keys_for(s, AZURE)  # key 1 first; the next one only when it fails
+    last = ""
     for attempt in range(4):
-        try:
-            r = requests.post(url, data=ssml.encode("utf-8"), headers=headers, timeout=60)
-        except requests.RequestException as exc:
-            if attempt == 3:
-                raise VoiceSetupError(f"Couldn't reach Azure ({exc}). Check your internet connection.") from exc
+        all_wrong = True
+        for i, key in enumerate(keys):
+            headers = {
+                "Ocp-Apim-Subscription-Key": key,
+                "Content-Type": "application/ssml+xml",
+                "X-Microsoft-OutputFormat": "raw-24khz-16bit-mono-pcm",  # same rate as the rest of Earful
+                "User-Agent": "Earful",
+            }
+            try:
+                r = requests.post(url, data=ssml.encode("utf-8"), headers=headers, timeout=60)
+            except requests.RequestException as exc:
+                last, all_wrong = f"Couldn't reach Azure ({exc}). Check your internet connection.", False
+                break
+            if r.status_code < 400:
+                pcm = np.frombuffer(r.content, dtype="<i2").astype(np.float32) / 32768.0
+                return np.concatenate([pcm, np.zeros(int(0.08 * SAMPLE_RATE), dtype=np.float32)])
+            if not key_problem(r.status_code, r.text):
+                raise VoiceSetupError(f"Azure said: HTTP {r.status_code} {r.text[:200]}")
+            wrong = r.status_code in (401, 403)
+            all_wrong = all_wrong and wrong
+            last = "Azure didn't accept the key" if wrong else "Azure is busy right now"
+            if i + 1 < len(keys):
+                why = "wasn't accepted" if wrong else "is busy or over its limit"
+                jobctl.status(f"· Azure {label(i, len(keys))} {why}, trying key {i + 2}…")
+        if all_wrong and last:
+            raise VoiceSetupError(("None of your Azure keys was accepted" if len(keys) > 1 else "Azure didn't accept the key")
+                                  + ". Check the Azure Speech keys and region in Settings.")
+        if attempt < 3:
             jobctl.wait(2 * (attempt + 1))
-            continue
-        if r.status_code in (401, 403):
-            raise VoiceSetupError("Azure didn't accept the key. Check the Azure Speech key and region in Settings.")
-        if r.status_code == 429 or r.status_code >= 500:  # busy: wait and try again
-            jobctl.wait(2 * (attempt + 1))
-            continue
-        if r.status_code >= 400:
-            raise VoiceSetupError(f"Azure said: HTTP {r.status_code} {r.text[:200]}")
-        pcm = np.frombuffer(r.content, dtype="<i2").astype(np.float32) / 32768.0
-        return np.concatenate([pcm, np.zeros(int(0.08 * SAMPLE_RATE), dtype=np.float32)])
-    raise VoiceSetupError("Azure is busy right now. Try again in a minute.")
+    raise VoiceSetupError((last or "Azure is busy right now") + ". Try again in a minute.")
 
 
 # ---------------------------------------------------------------- shared

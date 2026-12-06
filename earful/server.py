@@ -5,8 +5,8 @@ import secrets
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from . import __version__, episodes, localtts, projects, voices
-from .config import PROVIDER_PRESETS, episodes_dir, load_settings, save_settings
+from . import __version__, episodes, keys, localtts, projects, voices
+from .config import PROVIDER_PRESETS, episodes_dir, key_slot, load_settings, save_settings
 from .llm import LLM, LLMError
 from .sources import combine, text_from_file, text_from_url
 from .styles import BUILTIN_STYLES
@@ -34,11 +34,12 @@ def index():
 
 
 def public_settings(s: dict) -> dict:
-    keys = s.get("api_keys") or {}
     out = {k: v for k, v in s.items() if k not in ("api_keys", "azure_key")}  # secrets never go to the page
-    out["has_key"] = {p: bool(k) for p, k in keys.items()}
-    out["has_azure_key"] = bool(s.get("azure_key"))
-    out["has_gemini_key"] = bool(keys.get("gemini"))
+    hints = keys.hints(s)  # only "…abcd" (last 4 characters) per saved key
+    out["key_hints"] = hints
+    out["has_key"] = {slot: bool(h) for slot, h in hints.items()}
+    out["has_azure_key"] = bool(hints.get(keys.AZURE))
+    out["has_gemini_key"] = bool(hints.get("gemini"))
     return out
 
 
@@ -62,41 +63,109 @@ def update_settings():
     for field in ("provider", "base_url", "model", "temperature", "episodes_dir", "custom_styles", "last", "playback_rate", "azure_region"):
         if field in data:
             s[field] = data[field]
-    if data.get("azure_key") is not None:  # only sent when you type a new one
-        s["azure_key"] = data["azure_key"].strip()
-    if data.get("api_key") is not None:  # only sent when you type a new one
-        s.setdefault("api_keys", {})[s["provider"]] = data["api_key"].strip()
-    if data.get("gemini_key") is not None:  # the Gemini key for voices (same slot the AI writer uses)
-        s.setdefault("api_keys", {})["gemini"] = data["gemini_key"].strip()
+    # A key typed in a field is added at the end of that service's list (see /api/keys for the rest).
+    if (data.get("azure_key") or "").strip():
+        keys.add_key(s, keys.AZURE, data["azure_key"])
+    if (data.get("api_key") or "").strip():
+        keys.add_key(s, key_slot(s["provider"]), data["api_key"])
+    if (data.get("gemini_key") or "").strip():  # the Gemini key for voices (same list the AI writer uses)
+        keys.add_key(s, "gemini", data["gemini_key"])
     save_settings(s)
     return jsonify(settings=public_settings(s), styles=BUILTIN_STYLES + s.get("custom_styles", []))
 
 
+@app.post("/api/keys/<slot>")
+def edit_keys(slot):
+    """Add, remove or reorder a service's keys. Key 1 is always tried first; the next only when it fails."""
+    if slot not in PROVIDER_PRESETS and slot != keys.AZURE:
+        abort(404)
+    s = load_settings()
+    data = request.get_json(force=True) or {}
+    action, index = data.get("action"), int(data.get("index", -1))
+    if action == "add" and (data.get("key") or "").strip():
+        keys.add_key(s, slot, data["key"])
+    elif action == "remove":
+        keys.remove_key(s, slot, index)
+    elif action == "up":
+        keys.move_up(s, slot, index)
+    else:
+        return jsonify(error="Unknown action"), 400
+    save_settings(s)
+    return jsonify(settings=public_settings(s))
+
+
+def _test_each(slot: str, attempt) -> dict:
+    """Try every saved key on its own, so the app can show which ones work."""
+    found = keys.keys_for(load_settings(), slot)
+    results = []
+    for i, key in enumerate(found or [""]):
+        try:
+            results.append({"key": i + 1, "hint": keys.hint(key) if key else "", "ok": True, "detail": attempt(key)})
+        except Exception as exc:
+            results.append({"key": i + 1, "hint": keys.hint(key) if key else "", "ok": False, "error": str(exc)})
+    ok = any(r["ok"] for r in results)
+    first_error = next((r["error"] for r in results if not r["ok"]), "")
+    return dict(ok=ok, results=results, error="" if ok else first_error,
+                reply=next((r["detail"] for r in results if r["ok"]), ""))
+
+
+_free_cache: dict = {"at": 0.0, "models": []}
+
+
+@app.get("/api/openrouter/free-models")
+def openrouter_free_models():
+    """OpenRouter's free models right now (they change often), for the Model menu."""
+    import time
+
+    import requests
+
+    if time.time() - _free_cache["at"] > 3600 or not _free_cache["models"]:
+        try:
+            r = requests.get("https://openrouter.ai/api/v1/models", timeout=20)
+            r.raise_for_status()
+            found = []
+            for m in r.json().get("data", []):
+                mid, price = m.get("id", ""), m.get("pricing") or {}
+                free = mid.endswith(":free") or (str(price.get("prompt")) in ("0", "0.0") and str(price.get("completion")) in ("0", "0.0"))
+                if free and mid != "openrouter/free" and "text" in str((m.get("architecture") or {}).get("output_modalities", ["text"])):
+                    found.append({"id": mid, "name": m.get("name") or mid, "context": m.get("context_length") or 0})
+            found.sort(key=lambda m: -m["context"])
+            _free_cache.update(at=time.time(), models=found)
+        except Exception as exc:
+            return jsonify(models=[], error=f"Couldn't load OpenRouter's model list ({exc.__class__.__name__}).")
+    return jsonify(models=[{"id": "openrouter/free", "name": "Any free model (OpenRouter picks)", "context": 0}] + _free_cache["models"])
+
+
 @app.post("/api/test-llm")
 def test_llm():
-    try:
-        reply = LLM(load_settings()).chat("You are terse.", "Say: Earful is connected.", max_tokens=20)
-        return jsonify(ok=True, reply=reply.strip())
-    except (LLMError, Exception) as exc:
-        return jsonify(ok=False, error=str(exc))
+    s = load_settings()
+
+    def attempt(key):
+        one = dict(s, api_keys={**(s.get("api_keys") or {}), key_slot(s["provider"]): [key] if key else []})
+        return LLM(one).chat("You are terse.", "Say: Earful is connected.", max_tokens=20).strip()
+
+    return jsonify(_test_each(key_slot(s.get("provider", "")), attempt))
 
 
 @app.post("/api/test-azure")
 def test_azure():
-    try:
-        samples = voices.azure_say("سلام! صدای من را می‌شنوید؟", "fa-IR-DilaraNeural")
-        return jsonify(ok=True, seconds=round(len(samples) / voices.SAMPLE_RATE, 1))
-    except Exception as exc:
-        return jsonify(ok=False, error=str(exc))
+    def attempt(key):
+        samples = voices.azure_say("سلام! صدای من را می‌شنوید؟", "fa-IR-DilaraNeural", only_key=key)
+        return f"{len(samples) / voices.SAMPLE_RATE:.1f} s"
+
+    return jsonify(_test_each(keys.AZURE, attempt))
 
 
 @app.post("/api/test-gemini-voice")
 def test_gemini_voice():
-    try:
-        samples = voices.speak("سلام! صدای من را می‌شنوید؟", "gemini:Sulafat", 1.0, "excited", "Persian")
-        return jsonify(ok=True, seconds=round(len(samples) / voices.SAMPLE_RATE, 1))
-    except Exception as exc:
-        return jsonify(ok=False, error=str(exc))
+    from . import gemini_tts
+
+    def attempt(key):
+        samples = gemini_tts.say("سلام! صدای من را می‌شنوید؟", "Sulafat", voices.SAMPLE_RATE, tone="excited",
+                                 language="Persian", only_key=key)
+        return f"{len(samples) / voices.SAMPLE_RATE:.1f} s"
+
+    return jsonify(_test_each("gemini", attempt))
 
 
 @app.get("/api/voices")

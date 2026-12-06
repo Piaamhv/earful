@@ -31,6 +31,10 @@ PROVIDER_PRESETS = {
     "openai": {"label": "OpenAI", "kind": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "needs_key": True},
     "anthropic": {"label": "Anthropic (Claude)", "kind": "anthropic", "base_url": "https://api.anthropic.com/v1", "model": "claude-sonnet-5-5", "needs_key": True},
     "openrouter": {"label": "OpenRouter", "kind": "openai", "base_url": "https://openrouter.ai/api/v1", "model": "anthropic/claude-sonnet-5.5", "needs_key": True},
+    # Free models on OpenRouter, $0 per request. "openrouter/free" picks a free model for each request.
+    # Same keys as "openrouter" (it's the same account).
+    "openrouter_free": {"label": "OpenRouter, free models", "kind": "openai", "base_url": "https://openrouter.ai/api/v1",
+                        "model": "openrouter/free", "needs_key": True, "key_slot": "openrouter", "free": True},
     "gemini": {"label": "Google Gemini", "kind": "openai", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "model": "gemini-2.5-flash", "needs_key": True},
     "groq": {"label": "Groq", "kind": "openai", "base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile", "needs_key": True},
     "ollama": {"label": "Ollama (local)", "kind": "openai", "base_url": "http://localhost:11434/v1", "model": "llama3.1:8b", "needs_key": False},
@@ -42,7 +46,7 @@ DEFAULT_SETTINGS = {
     "provider": "openai",
     "base_url": PROVIDER_PRESETS["openai"]["base_url"],
     "model": PROVIDER_PRESETS["openai"]["model"],
-    "api_keys": {},  # one key per provider, so switching back and forth keeps them
+    "api_keys": {},  # a list of keys per provider (tried in order), so switching back and forth keeps them
     "temperature": 0.8,
     "episodes_dir": str(DEFAULT_EPISODES_DIR),
     "custom_styles": [],
@@ -69,7 +73,16 @@ def save_settings(settings: dict) -> None:
 
 
 def api_key_for(settings: dict) -> str:
-    return (settings.get("api_keys") or {}).get(settings.get("provider", ""), "")
+    """The first key for the chosen provider (see keys.py for the full list and failover)."""
+    from .keys import keys_for
+
+    keys = keys_for(settings, key_slot(settings.get("provider", "")))
+    return keys[0] if keys else ""
+
+
+def key_slot(provider: str) -> str:
+    """Which saved key list a provider uses (OpenRouter's free option shares OpenRouter's keys)."""
+    return PROVIDER_PRESETS.get(provider, {}).get("key_slot") or provider
 
 
 def episodes_dir(settings: dict) -> Path:
