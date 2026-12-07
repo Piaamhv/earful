@@ -306,7 +306,7 @@ def studio_render(vid):
     if not studio.load(vid):
         abort(404)
     data = request.get_json(silent=True) or {}
-    return jsonify(job=studio.start({}, vid=vid, new_pictures=bool(data.get("new_pictures"))))
+    return jsonify(job=studio.start({}, vid=vid, new_pictures="drawn" if data.get("retry_drawn") else bool(data.get("new_pictures"))))
 
 
 @app.post("/api/studio/<vid>/scenes/<int:index>/picture")

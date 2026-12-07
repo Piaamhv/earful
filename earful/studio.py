@@ -47,6 +47,11 @@ STYLES = {
                 "recommend": {"format": "reel", "seconds": 45, "music": "upbeat", "cuts": "fast", "look": "3d", "captions": True, "narration": True}},
     "news": {"label": "News brief", "desc": "A short news-style report with headlines.", "per_scene": 7, "layout": "news",
              "recommend": {"format": "square", "seconds": 45, "music": "news", "cuts": "fast", "look": "photo", "captions": True, "narration": True}},
+    "howitworks": {"label": "How it works (3D)",
+                   "desc": "Clean 3D renders of the thing you're explaining, chapter by chapter, with labels and bold captions, like engineering explainer channels.",
+                   "per_scene": 11, "layout": "chapters",
+                   "recommend": {"format": "youtube", "seconds": 150, "music": "ambient", "cuts": "smooth", "look": "studio3d", "captions": False,
+                                 "narration": True}},
     "musicvideo": {"label": "Music video", "desc": "Your song from start to end, with a picture story that follows its parts and beats. No voice.",
                    "per_scene": 9, "layout": "cinema",
                    "recommend": {"format": "youtube", "seconds": 0, "music": "own", "cuts": "beat", "look": "cinematic", "captions": False,
@@ -65,7 +70,7 @@ def emoji_spot(layout: str, fmt: str) -> tuple[float, float]:
     """Where Earful's designer puts the scene's emoji, so it doesn't sit under the text."""
     wide = fmt == "youtube"
     return {"slides": (0.76, 0.48) if wide else (0.5, 0.24), "list": (0.5, 0.56), "quote": (0.5, 0.17),
-            "news": (0.5, 0.36), "explainer": (0.5, 0.45), "story": (0.5, 0.42), "cinema": (0.5, 0.45)}.get(layout, (0.5, 0.42))
+            "news": (0.5, 0.36), "explainer": (0.5, 0.45), "story": (0.5, 0.42), "cinema": (0.5, 0.45), "chapters": (0.5, 0.45)}.get(layout, (0.5, 0.42))
 
 
 REQUEST_SIZE = {"reel": (864, 1536), "youtube": (1536, 864), "square": (1088, 1088)}  # what we ask picture services for
@@ -140,6 +145,7 @@ def storyboard(req: dict, source_text: str, progress) -> dict:
         "news": '"heading" is a short headline (max 7 words) for each scene, like a news lower third.',
         "quote": '"heading" is a short attribution or theme (max 5 words). "narration" holds the on-screen quote or idea itself (max 18 words), no voice will read it.',
         "story": '"heading" is optional: only for chapter titles (max 4 words), otherwise "".',
+        "chapters": "",
     }[layout]
     system = (
         "You write storyboards for short videos. Reply with JSON only, no commentary, in this shape:\n"
@@ -155,6 +161,21 @@ def storyboard(req: dict, source_text: str, progress) -> dict:
         'Also add "bible": ONE English paragraph (max 60 words) fixing what must stay the same in every picture: '
         "recurring characters (age, hair, clothing), the main place, palette and light. It is added to every picture request."
     )
+    if style.get("layout") == "chapters":
+        system += (
+            "\nTHIS IS A 'HOW IT WORKS' EXPLAINER, like the best engineering channels. Organise it into 3 to 6 chapters that walk "
+            "through the subject part by part (e.g. Introduction, then each key component, then how it all works together). "
+            "Each chapter has 1 to 4 scenes. For every scene also give:\n"
+            '"chapter": the chapter name, 1 to 4 words, identical for all scenes of that chapter;\n'
+            '"caption": the on-screen line as "Key term | short fact" (max 9 words, the video\'s language), e.g. '
+            '"Battery Pack | The most expensive part";\n'
+            '"labels": 0 to 2 names of parts visible in that picture (max 3 words each, the video\'s language).\n'
+            "Pictures: ONE main subject for the whole video, fixed in the bible (the same object, design and colours every time). "
+            "Every image_prompt shows exactly what that scene's narration explains: the whole object to introduce it, then "
+            "cutaway or transparent views revealing the inside, close-ups of the part being discussed, exploded views of how parts fit, "
+            "with the part being discussed colour-coded or glowing (e.g. 'the battery modules glowing cyan'). Vary the angle. "
+            "Clean, bright, technical, never moody or dark. Leave heading and bullets empty."
+        )
     user = (f"Topic: {req['topic']}\nStyle: {style['label']}: {style['desc']}\n"
             + (f"Extra instructions: {req['extra']}\n" if req.get("extra") else "")
             + (f"\nMaterial to base it on:\n{source_text[:40000]}" if source_text else ""))
@@ -175,7 +196,11 @@ def storyboard(req: dict, source_text: str, progress) -> dict:
     for s in raw[:30]:
         if not isinstance(s, dict):
             continue
+        labels = s.get("labels") or []
+        labels = [str(x).strip() for x in (labels if isinstance(labels, list) else [labels]) if str(x).strip()][:2]
         scenes.append({"id": uuid.uuid4().hex[:6], "narration": str(s.get("narration") or "").strip(),
+                       "chapter": str(s.get("chapter") or "").strip()[:40], "caption": str(s.get("caption") or "").strip()[:90],
+                       "labels": [x[:28] for x in labels],
                        "heading": str(s.get("heading") or "").strip(), "bullets": [str(b).strip() for b in (s.get("bullets") or [])][:4],
                        "image_prompt": str(s.get("image_prompt") or req["topic"]).strip(), "emoji": str(s.get("emoji") or "")[:4],
                        "image": "", "image_by": "", "audio": "", "audio_text": "", "image_prompt_used": ""})
@@ -290,7 +315,7 @@ def build_assets(meta: dict, progress, new_pictures: bool = False) -> None:
         if voice and sc["narration"] and (sc.get("audio_text") != sc["narration"] or sc.get("audio_voice") != voice
                                           or not (folder / sc.get("audio", "")).is_file()):
             progress(0.12 + 0.30 * i / n, f"Recording scene {i + 1} of {n}…")
-            audio = voices.speak(sc["narration"], voice, float(opts.get("speed", 1.0)), None, meta.get("language"))
+            audio = voices.speak(sc["narration"], voice, float(opts.get("speed") or 1.0), None, meta.get("language"))
             name = f"scenes/{sc['id']}.wav"
             import soundfile as sf
 
@@ -298,8 +323,20 @@ def build_assets(meta: dict, progress, new_pictures: bool = False) -> None:
             sc.update(audio=name, audio_text=sc["narration"], audio_voice=voice)
         jobctl.check()
     w, h = REQUEST_SIZE[opts["format"]]
+    drawn = images.DESIGNER_LABEL
+
+    def ref_for(i: int):
+        """Scenes after the first use the first AI picture as a reference (Gemini keeps the same subject and style)."""
+        if i == 0:
+            return None
+        first = next((x for x in meta["scenes"] if x.get("image") and x.get("image_by") not in ("", drawn)), None)
+        return folder / first["image"] if first and first is not sc_now[0] and (folder / first["image"]).is_file() else None
+
+    sc_now = [None]
     for i, sc in enumerate(meta["scenes"]):
-        stale = (new_pictures or not sc.get("image") or not (folder / sc["image"]).is_file()
+        sc_now[0] = sc
+        stale = (new_pictures is True or (new_pictures == "drawn" and sc.get("image_by") == drawn)
+                 or not sc.get("image") or not (folder / sc["image"]).is_file()
                  or sc.get("image_prompt_used") != sc["image_prompt"] or sc.get("image_look") != opts["look"]
                  or sc.get("image_format") != opts["format"])
         if stale:
@@ -309,12 +346,31 @@ def build_assets(meta: dict, progress, new_pictures: bool = False) -> None:
             _, by = images.generate(picture_prompt(meta, sc), w, h, seed, opts["look"], folder / name, sc.get("emoji", ""),
                                     designer_only=opts.get("pictures") == "designer",
                                     emoji_at=emoji_spot(STYLES.get(meta["style"], STYLES["storytelling"])["layout"], opts["format"]),
-                                    palette_key=meta.get("bible") or meta.get("title", ""))
+                                    palette_key=meta.get("bible") or meta.get("title", ""), ref=ref_for(i))
             old = sc.get("image")
             sc.update(image=name, image_by=by, image_prompt_used=sc["image_prompt"], image_look=opts["look"], image_format=opts["format"])
             if old and old != name:
                 (folder / old).unlink(missing_ok=True)
         jobctl.check()
+    # Second chance: a busy free service often works again a minute later. Retry the ones Earful had to draw itself.
+    if opts.get("pictures") != "designer":
+        again = [sc for sc in meta["scenes"] if sc.get("image_by") == drawn]
+        for j, sc in enumerate(again):
+            sc_now[0] = sc
+            progress(0.78, f"Trying again for {len(again) - j} picture{'s' if len(again) - j > 1 else ''} the picture service skipped…")
+            name = f"scenes/{sc['id']}-{int(time.time() * 1000) % 100000}.jpg"
+            seed = random.randint(0, 999_999)
+            _, by = images.generate(picture_prompt(meta, sc), w, h, seed, opts["look"], folder / name, sc.get("emoji", ""),
+                                    emoji_at=emoji_spot(STYLES.get(meta["style"], STYLES["storytelling"])["layout"], opts["format"]),
+                                    palette_key=meta.get("bible") or meta.get("title", ""), ref=ref_for(meta["scenes"].index(sc)),
+                                    patient=False)
+            if by != drawn:
+                (folder / sc["image"]).unlink(missing_ok=True)
+                sc.update(image=name, image_by=by)
+            else:
+                (folder / name).unlink(missing_ok=True)
+            jobctl.check()
+    meta["drawn"] = sum(1 for sc in meta["scenes"] if sc.get("image_by") == drawn) if opts.get("pictures") != "designer" else 0
 
 
 def new_picture(vid: str, index: int, prompt: str | None = None) -> dict:
@@ -347,6 +403,25 @@ def new_picture(vid: str, index: int, prompt: str | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- 4. timeline and sound
+CHAPTER_CARD = 1.7  # seconds a chapter card shows before its narration starts
+
+
+def chapter_starts(meta: dict) -> list[bool]:
+    """Which scenes open a new chapter (only in the 'How it works' layout)."""
+    if STYLES.get(meta.get("style"), {}).get("layout") != "chapters":
+        return [False] * len(meta.get("scenes", []))
+    out, prev = [], None
+    for sc in meta["scenes"]:
+        ch = (sc.get("chapter") or "").strip().lower()
+        out.append(bool(ch) and ch != prev)
+        prev = ch or prev
+    return out
+
+
+def lead(meta: dict, i: int) -> float:
+    return CHAPTER_CARD if chapter_starts(meta)[i] else 0.0
+
+
 def timeline(meta: dict) -> list[tuple[float, float]]:
     """(start, end) of each scene: the narration decides; without it, reading time."""
     if meta.get("song_map") and meta.get("style") == "musicvideo":  # the song decides: one musical unit per scene
@@ -355,6 +430,7 @@ def timeline(meta: dict) -> list[tuple[float, float]]:
     opts = meta["options"]
     out, t = [], 0.35
     n = max(1, len(meta["scenes"]))
+    starts = chapter_starts(meta)
     target = float(opts.get("seconds") or 60)
     for i, sc in enumerate(meta["scenes"]):
         if opts.get("narration", True) and sc.get("audio") and (folder / sc["audio"]).is_file():
@@ -364,6 +440,7 @@ def timeline(meta: dict) -> list[tuple[float, float]]:
         else:
             words = len((sc.get("narration") or "").split()) + len(sc.get("heading", "").split()) + sum(len(b.split()) for b in sc.get("bullets", []))
             d = max(target / n, words / 2.6 + 1.2, 2.5)
+        d += CHAPTER_CARD if starts[i] else 0.0
         out.append((t, t + d))
         t += d
     return out
@@ -412,7 +489,8 @@ def soundtrack(meta: dict, spans: list[tuple[float, float]], total: float, progr
     voice = np.zeros(n_total, np.float32)
     talk = []
     if opts.get("narration", True):
-        for sc, (a, _) in zip(meta["scenes"], spans):
+        for i_sc, (sc, (a, _)) in enumerate(zip(meta["scenes"], spans)):
+            a = a + lead(meta, i_sc)
             if sc.get("audio") and (folder / sc["audio"]).is_file():
                 x = songmap.decode(folder / sc["audio"], ff, sr, 1)
                 if not len(x):
@@ -566,6 +644,8 @@ def overlays(shot: Shot, n_scenes: int, rtl: bool, title: str, first: bool) -> l
     mid = int(big * 0.62)
     out = []
     heading = sc.get("heading", "")
+    if layout == "chapters":  # drawn by chapter_graphics() instead
+        return []
     if layout == "slides":
         bullets = sc.get("bullets", [])
         box = (m, int(h * (0.42 if tall else 0.22)), int(w * (0.92 if tall else 0.56)), h - m)
@@ -631,6 +711,170 @@ def overlays(shot: Shot, n_scenes: int, rtl: bool, title: str, first: bool) -> l
             video.draw_text_block(img, title, (m, int(h * 0.36), w - m, int(h * 0.64)), int(big * 1.1), 4)
         out.append((-1.0, _text_layer(shot.size, tfn)))  # -1: the title card, shown for the first 2.4 s
     return out
+
+
+
+# ---------------------------------------------------------------- "How it works" graphics (chapter pill, cards, captions, labels)
+ACCENT = (242, 104, 34)        # orange, as in engineering explainer channels
+ACCENT_TEXT = (255, 146, 48)
+DISPLAY_FONTS = ["/System/Library/Fonts/Supplemental/DIN Condensed Bold.ttf", "/System/Library/Fonts/Supplemental/Impact.ttf",
+                 "/Library/Fonts/Impact.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf"]
+_DISPLAY: dict = {}
+
+
+def display_font(text: str, size: int):
+    """A bold condensed headline font for Latin text; the normal font (with Persian etc.) otherwise."""
+    from PIL import ImageFont
+
+    if video._script(text) != "latin":
+        return video.font(text, size)
+    path = next((p for p in DISPLAY_FONTS if Path(p).exists()), None)
+    if not path:
+        return video.font(text, size)
+    if (path, size) not in _DISPLAY:
+        _DISPLAY[(path, size)] = ImageFont.truetype(path, size)
+    return _DISPLAY[(path, size)]
+
+
+def chapter_graphics(meta: dict, shots: list, rtl: bool) -> list[dict | None]:
+    """Per scene: the chapter card (if it opens a chapter), the chapter pill, the two-colour caption and part labels."""
+    from PIL import ImageDraw
+
+    starts = chapter_starts(meta)
+    names = [sc.get("chapter", "") for sc, st in zip(meta["scenes"], starts) if st]
+    total = len(names)
+    out, current, k = [], "", 0
+    for i, shot in enumerate(shots):
+        sc = shot.sc
+        w, h = shot.size
+        tall = h > w * 1.3
+        m = int(min(w, h) * 0.055)
+        unit = w * 0.62 if tall else h  # text sizes follow the short side
+        if starts[i]:
+            k += 1
+            current = sc.get("chapter", "")
+        g = {"lead": CHAPTER_CARD if starts[i] else 0.0, "card": None, "pill": None, "caption": None, "labels": []}
+        mirror = (lambda x0, x1: (w - x1, w - x0)) if rtl else (lambda x0, x1: (x0, x1))
+
+        if starts[i]:
+            def card(img, k=k, name=current, first=(k == 1)):
+                from PIL import Image
+
+                tint = Image.new("RGBA", (w, h), ACCENT + (226,))
+                img.alpha_composite(tint)
+                big = int(unit * (0.17 if tall else 0.19))
+                f_big = display_font(name, big)
+                tw = f_big.getlength(name)
+                while tw > w - 2 * m and big > 30:
+                    big = int(big * 0.9)
+                    f_big = display_font(name, big)
+                    tw = f_big.getlength(name)
+                d = ImageDraw.Draw(img)
+                y = int(h * 0.5 - big * 0.55)
+                d.text(((w - tw) / 2, y), name, font=f_big, fill=(255, 255, 255, 255))
+                small = f"{k} of {total}" if total > 1 else ""
+                if first and meta.get("title"):
+                    small = meta["title"] + (f"  ·  {small}" if small else "")
+                if small:
+                    f_s = display_font(small, int(big * 0.36))
+                    d.text(((w - f_s.getlength(small)) / 2, y - big * 0.55), small, font=f_s, fill=(255, 222, 120, 255))
+            g["card"] = _text_layer(shot.size, card)
+
+        if current:
+            def pill(img, name=current):
+                size = int(unit * 0.042)
+                f = display_font(name, size)
+                tw = f.getlength(name)
+                px, py = int(size * 0.75), int(size * 0.38)
+                x0, x1 = mirror(m, m + tw + 2 * px)
+                d = ImageDraw.Draw(img)
+                d.rounded_rectangle((x0, m, x1, m + size + 2 * py), radius=(size + 2 * py) // 2, fill=ACCENT + (240,))
+                d.text((x0 + px, m + py - size * 0.06), name, font=f, fill=(255, 255, 255, 255))
+            g["pill"] = _text_layer(shot.size, pill)
+
+        cap = (sc.get("caption") or "").strip()
+        if cap:
+            key, _, rest = (x.strip() for x in cap.partition("|"))
+            box = {}
+
+            def caption(img, key=key, rest=rest):
+                size = int(unit * (0.058 if tall else 0.064))
+                sep = "  |  " if rest else ""
+                while True:
+                    fk, fr = display_font(key, size), display_font(rest or key, size)
+                    width = fk.getlength(key) + fk.getlength(sep) + (fr.getlength(rest) if rest else 0)
+                    if width <= w - 2 * m or size < 24:
+                        break
+                    size = int(size * 0.92)
+                y = h - m - int(size * 1.25)
+                x0, _ = mirror(m, m + width)
+                d = ImageDraw.Draw(img)
+                st = max(2, size // 22)
+                parts = [(key, (255, 255, 255, 255)), (sep, (255, 255, 255, 200)), (rest, ACCENT_TEXT + (255,))]
+                if rtl:
+                    parts = parts[::-1]
+                x = x0
+                for text, col in parts:
+                    if not text:
+                        continue
+                    f = display_font(text, size)
+                    d.text((x, y), text, font=f, fill=col, stroke_width=st, stroke_fill=(0, 0, 0, 110))
+                    x += f.getlength(text)
+                box["b"] = (int(x0) - st - 2, y - st - 4, int(x0 + width) + st + 4, y + int(size * 1.25) + st)
+            layer = _text_layer(shot.size, caption)
+            g["caption"] = (layer, box.get("b", (0, 0, w, h)))
+            g["shade"] = _shade(shot.size, "bottom", 0.42)
+            sh = np.zeros((h, w, 4), np.uint8)
+            sh[..., 3] = g["shade"] if g["shade"].ndim == 2 else g["shade"][..., 3]
+            g["shade"] = sh
+
+        for j, label in enumerate(sc.get("labels") or []):
+            def lab(img, text=label.upper(), j=j):
+                size = int(unit * 0.05)
+                f = display_font(text, size)
+                tw = f.getlength(text)
+                cx, cy = (0.60, 0.20) if j == 0 else (0.56, 0.58)
+                if tall:
+                    cx, cy = (0.10, 0.20) if j == 0 else (0.10, 0.52)
+                x0, x1 = mirror(int(w * cx), int(w * cx + tw))
+                y0 = int(h * cy)
+                d = ImageDraw.Draw(img)
+                d.text((x0, y0), text, font=f, fill=(255, 255, 255, 255), stroke_width=max(2, size // 14), stroke_fill=(0, 0, 0, 140))
+                d.rectangle((x0, y0 + size * 1.12, x0 + min(tw, size * 2.4), y0 + size * 1.12 + max(3, size // 9)), fill=ACCENT + (255,))
+                dot = max(5, size // 4)
+                dx = x0 - dot * 3 if not rtl else x1 + dot * 2
+                d.ellipse((dx, y0 + size * 0.35, dx + dot, y0 + size * 0.35 + dot), fill=ACCENT_TEXT + (255,))
+            g["labels"].append(_text_layer(shot.size, lab))
+        out.append(g)
+    return out
+
+
+def draw_chapter(frame: np.ndarray, g: dict, span: tuple[float, float], t: float) -> None:
+    """Put one scene's chapter graphics on the frame at time t."""
+    a, b = span
+    base = a + g["lead"]
+    if g["card"] is not None and t < base:
+        fade = min(1.0, (base - t) / 0.35)
+        if t - a < 0.25 and a > 0.5:
+            fade = min(fade, (t - a) / 0.25)
+        blend_into(frame, g["card"], max(0.0, fade))
+        if fade >= 0.999:
+            return
+    if g["pill"] is not None:
+        blend_into(frame, g["pill"], min(1.0, max(0.0, (t - base + 0.1) / 0.3)) if g["lead"] else 1.0)
+    if g["caption"] is not None:
+        layer, (x0, y0, x1, y1) = g["caption"]
+        blend_into(frame, g["shade"], min(1.0, max(0.0, (t - base) / 0.4)))
+        p = (t - base - 0.35) / 0.9  # types on from the left, like the examples
+        if p >= 1:
+            blend_into(frame, layer, 1.0)
+        elif p > 0:
+            blend_into(frame, layer, 1.0, region=(x0, y0, int(x0 + (x1 - x0) * p), y1))
+    talk = max(0.5, b - base)
+    for j, layer in enumerate(g["labels"]):
+        at = base + talk * (0.28 + 0.25 * j)
+        if t >= at:
+            blend_into(frame, layer, min(1.0, (t - at) / 0.35))
 
 
 _PREP: dict = {}
@@ -937,11 +1181,12 @@ def render(meta: dict, progress) -> dict:
     rtl = meta.get("language") == "Persian"
     shots = [Shot(meta, i, sc, span, (w, h), opts, layout) for i, (sc, span) in enumerate(zip(meta["scenes"], spans))]
     layers = [overlays(s, len(shots), rtl, meta["title"], i == 0) for i, s in enumerate(shots)]
+    chap = chapter_graphics(meta, shots, rtl) if layout == "chapters" else [None] * len(shots)
     # word-by-word captions
     cap_pages = []
-    if opts.get("captions") and opts.get("narration", True) and layout not in ("quote", "slides"):
+    if opts.get("captions") and opts.get("narration", True) and layout not in ("quote", "slides", "chapters"):
         lines = [{"speaker": "A", "text": sc["narration"]} for sc in meta["scenes"]]
-        times = [a for a, _ in spans]
+        times = [a + lead(meta, i) for i, (a, _) in enumerate(spans)]
         tall = h > w * 1.3
         cap_size = int(w * (0.058 if tall else 0.034 if w > h * 1.3 else 0.05))
         cap_box = (int(w * 0.07), int(h * (0.66 if tall else 0.70)), int(w * 0.93), int(h * 0.94))
@@ -975,6 +1220,8 @@ def render(meta: dict, progress) -> dict:
             blend_into(frame, layer, fade)
         if title_card is not None and t < 2.4:  # the video's title over the first seconds
             blend_into(frame, title_card, 1.0 if t < 1.9 else (2.4 - t) / 0.5)
+        if chap[k] is not None:
+            draw_chapter(frame, chap[k], shots[k].span, t)
         return frame
 
     try:
@@ -1146,9 +1393,12 @@ def update(vid: str, data: dict) -> dict:
         scenes = []
         for s in data["scenes"][:40]:
             base = dict(old.get(s.get("id"), {"id": uuid.uuid4().hex[:6], "image": "", "audio": "", "audio_text": "", "image_prompt_used": ""}))
-            for f in ("narration", "heading", "image_prompt", "emoji"):
+            for f in ("narration", "heading", "image_prompt", "emoji", "chapter", "caption"):
                 if f in s:
                     base[f] = str(s[f] or "").strip()
+            if "labels" in s:
+                lab = s["labels"] if isinstance(s["labels"], list) else str(s["labels"]).split(",")
+                base["labels"] = [str(x).strip()[:28] for x in lab if str(x).strip()][:2]
             if "bullets" in s:
                 base["bullets"] = [str(b).strip() for b in s["bullets"] if str(b).strip()][:4]
             base.setdefault("bullets", [])

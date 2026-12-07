@@ -1194,7 +1194,7 @@ async function openStudioNew() {
   showView("studio-new");
   const st = state.studio;
   $("sv-styles").innerHTML = "";
-  const order = ["storytelling", "musicvideo", "presentation", "explainer", "toplist", "news", "quotes"];
+  const order = ["storytelling", "howitworks", "musicvideo", "presentation", "explainer", "toplist", "news", "quotes"];
   const ids = order.filter((k) => st.styles[k]).concat(Object.keys(st.styles).filter((k) => !order.includes(k)));
   SV.order = ids;
   for (const [id, s] of ids.map((k) => [k, st.styles[k]])) {
@@ -1331,6 +1331,9 @@ function renderStudioVideo() {
   $("vp-titlecard").checked = o.title_card !== false;
   renderVerify(v);
   renderMusicInfo(v);
+  const drawn = v.drawn || 0;
+  $("vp-drawn").classList.toggle("hidden", !drawn || o.pictures === "designer");
+  $("vp-drawn-text").textContent = drawn ? `${drawn} of ${v.scenes.length} pictures are Earful's own drawings, because the picture service was busy or failed. A paid service in Settings → Pictures (e.g. your Google Gemini key) avoids this.` : "";
   renderScenes();
 }
 
@@ -1380,15 +1383,18 @@ function renderScenes() {
         <button class="secondary scene-newpic" data-act="pic">New picture</button><small class="muted scene-by">${escapeHtml(sc.image_by || "")}</small></div>
       <div class="scene-fields">
         <div class="scene-head"><span class="conn-n">${i + 1}</span>
-          ${mv ? `<span class="scene-when">${when}</span>` : `<input data-f="heading" dir="auto" placeholder="${layout === "slides" ? "Slide title" : "On-screen heading (optional)"}" value="${escapeHtml(sc.heading || "")}">`}
+          ${layout === "chapters" ? `<input data-f="chapter" dir="auto" class="scene-chapter" placeholder="Chapter" value="${escapeHtml(sc.chapter || "")}">` : ""}
+          ${mv ? `<span class="scene-when">${when}</span>` : layout === "chapters" ? `<input data-f="caption" dir="auto" placeholder="Caption: Key term | short fact" value="${escapeHtml(sc.caption || "")}">` : `<input data-f="heading" dir="auto" placeholder="${layout === "slides" ? "Slide title" : "On-screen heading (optional)"}" value="${escapeHtml(sc.heading || "")}">`}
           <span class="conn-tools">${i > 0 ? `<button class="kb" data-act="up" title="Move up">↑</button>` : ""}<button class="kb danger" data-act="remove" title="Remove this scene">${trash}</button></span></div>
+        ${layout === "chapters" ? `<label>Part labels <small class="muted">up to 2, comma between</small><input data-f="labels" dir="auto" value="${escapeHtml((sc.labels || []).join(", "))}"></label>` : ""}
         ${layout === "slides" ? `<label>Key points <small class="muted">one per line</small><textarea data-f="bullets" dir="auto" rows="2">${escapeHtml((sc.bullets || []).join("\n"))}</textarea></label>` : ""}
         <label>${mv ? "What happens <small class=\"muted\">a note for you; the picture idea below makes the picture</small>" : layout === "quote" ? "Words on screen" : "Narration"}<textarea data-f="narration" dir="auto" rows="${mv ? 1 : 3}">${escapeHtml(sc.narration || "")}</textarea></label>
         <label>Picture idea <small class="muted">in English works best</small><textarea data-f="image_prompt" rows="2">${escapeHtml(sc.image_prompt || "")}</textarea></label>
       </div>`;
     card.querySelectorAll("[data-f]").forEach((el) => (el.onchange = () => {
       const fld = el.dataset.f;
-      sc[fld] = fld === "bullets" ? el.value.split("\n").map((x) => x.trim()).filter(Boolean) : el.value;
+      sc[fld] = fld === "bullets" ? el.value.split("\n").map((x) => x.trim()).filter(Boolean)
+        : fld === "labels" ? el.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 2) : el.value;
       saveStudio({ scenes: VP.scenes });
     }));
     card.querySelectorAll("button[data-act]").forEach((b) => (b.onclick = async () => {
@@ -1440,6 +1446,11 @@ async function rerender() {
   return r;
 }
 $("vp-render").onclick = rerender;
+$("vp-retry-drawn").onclick = async () => {
+  await api(`/api/studio/${encodeURIComponent(VP.id)}/render`, { method: "POST", json: { retry_drawn: true } });
+  toast("Asking for AI pictures again… follow it in the sidebar.");
+  pollJobs();
+};
 $("vp-rerender").onclick = rerender;
 $("vp-reveal").onclick = () => api(`/api/studio/${encodeURIComponent(VP.id)}/reveal`, { method: "POST" });
 $("vp-delete").onclick = async () => {

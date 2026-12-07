@@ -30,15 +30,20 @@ CLOUDFLARE_URL = os.environ.get("EARFUL_CLOUDFLARE", "https://api.cloudflare.com
 
 # How each "look" is described to an image model (added to every scene's prompt).
 LOOKS = {
-    "cinematic": {"label": "Cinematic photo", "prompt": "cinematic film still, dramatic lighting, shallow depth of field, rich colour grading, 35mm"},
+    "studio3d": {"label": "3D explainer (clean studio renders)",
+                 "prompt": "photorealistic 3D technical render, product visualisation, clean studio lighting, soft shadows, "
+                           "smooth light teal-to-blue gradient background, the subject large and centred, crisp detail, "
+                           "sharp focus everywhere, bright and clear, colour-coded parts, Octane render"},
+    "cinematic": {"label": "Cinematic photo", "prompt": "cinematic film still, well lit, sharp focus on the subject, rich colour grading, 35mm"},
     "photo": {"label": "Natural photo", "prompt": "high quality natural photograph, soft daylight, realistic detail"},
     "illustration": {"label": "Illustration", "prompt": "modern editorial illustration, clean shapes, vibrant flat colours, subtle texture"},
-    "3d": {"label": "3D render", "prompt": "soft 3D render, clay style, studio lighting, pastel colours, isometric"},
+    "3d": {"label": "3D cartoon (clay)", "prompt": "soft 3D render, clay style, studio lighting, pastel colours, isometric, sharp focus"},
     "anime": {"label": "Anime", "prompt": "anime style, detailed background art, warm light, Studio-style animation frame"},
     "watercolor": {"label": "Watercolour", "prompt": "delicate watercolour painting, paper texture, soft washes of colour"},
     "neon": {"label": "Dark neon", "prompt": "dark moody scene with neon lights, cyberpunk glow, high contrast"},
     "minimal": {"label": "Minimal", "prompt": "minimalist composition, lots of empty space, simple geometric forms, muted palette"},
 }
+DESIGNER_LABEL = "Earful's own designer"
 NO_TEXT = "No text, no letters, no words, no watermark, no logo."
 _last_anonymous = [0.0]
 
@@ -58,7 +63,7 @@ def _save(data: bytes, out: Path) -> Path:
 
 
 # ---------------------------------------------------------------- services (one attempt each)
-def _pollinations(prompt, w, h, seed, svc, out):
+def _pollinations(prompt, w, h, seed, svc, out, ref=None):
     headers = {"User-Agent": "Earful"}
     if svc.get("key"):
         headers["Authorization"] = f"Bearer {svc['key']}"
@@ -79,7 +84,7 @@ def _pollinations(prompt, w, h, seed, svc, out):
     return _save(r.content, out)
 
 
-def _cloudflare(prompt, w, h, seed, svc, out):
+def _cloudflare(prompt, w, h, seed, svc, out, ref=None):
     url = CLOUDFLARE_URL.format(account=svc["account"], model=svc.get("model") or IMAGE_SERVICES["cloudflare"]["model"])
     try:
         r = requests.post(url, json={"prompt": prompt[:2000], "steps": 6, "seed": seed}, timeout=(10, 120),
@@ -95,9 +100,14 @@ def _cloudflare(prompt, w, h, seed, svc, out):
     return _save(base64.b64decode(image), out)
 
 
-def _gemini(prompt, w, h, seed, svc, out):
+def _gemini(prompt, w, h, seed, svc, out, ref=None):
     model = svc.get("model") or IMAGE_SERVICES["gemini"]["model"]
-    body = {"contents": [{"parts": [{"text": prompt}]}],
+    parts = [{"text": prompt}]
+    if ref and Path(ref).is_file():  # keep the same subject and style as the video's first picture
+        parts = [{"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(Path(ref).read_bytes()).decode()}},
+                 {"text": prompt + " Keep the same main subject, its exact design and colours, and the same visual style "
+                                   "and background as the reference picture; change only the view or detail described."}]
+    body = {"contents": [{"parts": parts}],
             "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": aspect(w, h)}}}
     for attempt in range(2):
         try:
@@ -118,7 +128,7 @@ def _gemini(prompt, w, h, seed, svc, out):
     raise ServiceError("Gemini returned no picture (it may have declined this prompt)")
 
 
-def _openai(prompt, w, h, seed, svc, out):
+def _openai(prompt, w, h, seed, svc, out, ref=None):
     size = "1024x1536" if h > w * 1.2 else "1536x1024" if w > h * 1.2 else "1024x1024"
     try:
         r = requests.post(OPENAI_URL, json={"model": svc.get("model") or IMAGE_SERVICES["openai"]["model"], "prompt": prompt[:3000],
@@ -244,7 +254,7 @@ def _draw_emoji(img, emoji: str, s: int, at=(0.5, 0.40)) -> None:
 # ---------------------------------------------------------------- one picture, with backups
 def generate(prompt: str, w: int, h: int, seed: int, look: str, out: Path, emoji: str = "",
              only: dict | None = None, designer_only: bool = False, emoji_at=(0.5, 0.40),
-             palette_key: str = "") -> tuple[Path, str]:
+             palette_key: str = "", ref: Path | None = None, patient: bool = True) -> tuple[Path, str]:
     """Make one picture. Returns (path, which service made it)."""
     look_prompt = LOOKS.get(look, LOOKS["cinematic"])["prompt"]
     full = f"{prompt.strip().rstrip('.')}. {look_prompt}. {NO_TEXT}"
@@ -255,25 +265,29 @@ def generate(prompt: str, w: int, h: int, seed: int, look: str, out: Path, emoji
     if not services:  # nothing set up: free Pollinations, no key
         services = [{"id": "free", "service": "pollinations", "model": "flux", "account": "", "key": ""}]
     errors = []
-    for attempt in range(3):
-        any_busy, errors = False, []
+    rounds = 5 if patient else 2
+    for attempt in range(rounds):
+        any_busy, errors, wait_hint = False, [], 0.0
         for i, svc in enumerate(services):
             jobctl.check()
             label = IMAGE_SERVICES[svc["service"]]["label"]
             try:
-                path = ENGINES[svc["service"]](full, w, h, seed, svc, out)
+                path = ENGINES[svc["service"]](full, w, h, seed, svc, out, ref=ref)
                 costs.image(svc["service"], label, svc.get("model") or IMAGE_SERVICES[svc["service"]]["model"])
                 return path, label
             except ServiceError as exc:
                 any_busy = any_busy or exc.busy
+                wait_hint = max(wait_hint, float(getattr(exc, "wait", 0) or 0))
                 errors.append(f"{label}: {exc}")
                 print(f"(Picture service {label} failed: {exc})")
                 if i + 1 < len(services):
                     jobctl.status(f"· pictures: {label} failed, trying {IMAGE_SERVICES[services[i + 1]['service']]['label']}…")
-        if not any_busy or only:
+        if not any_busy or only or attempt == rounds - 1:
             break
-        jobctl.status(f"· picture services are busy, retrying in {5 * (attempt + 1)} s…")
-        jobctl.wait(5 * (attempt + 1))
+        # Free services queue up: give them real time (12 s, 24 s, 36 s, 48 s) before drawing the picture ourselves.
+        pause = min(60.0, max(wait_hint, 12.0 * (attempt + 1)))
+        jobctl.status(f"· picture service busy ({errors[-1][:80]}), trying again in {int(pause)} s ({attempt + 2}/{rounds})…")
+        jobctl.wait(pause)
     if only:
         raise ServiceError("; ".join(errors))
     jobctl.status("· no picture service worked, Earful is drawing this one itself…")

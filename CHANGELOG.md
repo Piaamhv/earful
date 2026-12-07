@@ -1,5 +1,22 @@
 # Earful changelog
 
+## 0.13.0 (2026-12-07)
+
+**New style: How it works (3D)**, modelled on engineering explainer channels:
+- **One subject, shown properly**: the AI writer fixes one main subject (same design and colours throughout) and every picture shows exactly what that moment explains: the whole thing first, then cutaways, transparent and exploded views, and close-ups of the part being discussed, colour-coded.
+- **Chapters**: 3–6 chapters, each opening with a full **orange chapter card** ("2 of 6 · Battery Pack") over the picture, then a **chapter tag** in the corner.
+- **Captions that type on**: one bold line per scene, two colours: "**Battery Pack** | Most expensive part".
+- **Part labels**: up to two names of the parts in view, appearing as they're explained.
+- New picture style **3D explainer (clean studio renders)**: bright, sharp, photorealistic 3D on a clean gradient background. Defaults to YouTube 16:9, about 2½ minutes, quiet ambient music.
+- Edit each scene's chapter, caption and labels on the video page.
+
+**Better pictures everywhere**
+- **Far fewer "Earful's own drawings"**: when the free picture service is busy, Earful now keeps trying for longer (up to five rounds with growing pauses, instead of giving up after a few seconds), and at the end goes back once more for any picture it had to draw itself.
+- If some still had to be drawn, the video page says how many, with a **Try AI pictures again** button that redoes only those.
+- **Same subject in every picture with Google Gemini**: when Gemini makes the pictures, the video's first picture is sent along as a reference, so later scenes keep the same object, design and style.
+- "Cinematic photo" no longer asks for a shallow depth of field, which made pictures blurry and dark; it now asks for a sharp, well-lit subject.
+
+
 ## 0.12.1 (2026-12-07)
 
 **Fixed: "The AI writer didn't return any scenes"**
