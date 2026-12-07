@@ -103,10 +103,15 @@ def _cloudflare(prompt, w, h, seed, svc, out, ref=None):
 def _gemini(prompt, w, h, seed, svc, out, ref=None):
     model = svc.get("model") or IMAGE_SERVICES["gemini"]["model"]
     parts = [{"text": prompt}]
-    if ref and Path(ref).is_file():  # keep the same subject and style as the video's first picture
-        parts = [{"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(Path(ref).read_bytes()).decode()}},
-                 {"text": prompt + " Keep the same main subject, its exact design and colours, and the same visual style "
-                                   "and background as the reference picture; change only the view or detail described."}]
+    refs = [Path(r) for r in (ref if isinstance(ref, (list, tuple)) else [ref]) if r and Path(r).is_file()][:4]
+    if refs:  # reference pictures: the cast and set sheets (Professional), or the video's first picture
+        parts = [{"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(r.read_bytes()).decode()}} for r in refs]
+        tail = (" The reference pictures are the production's character sheets and set: every person and place in the new "
+                "picture must look exactly like them (same face, hair, age, clothing, colours), in the same visual style."
+                if isinstance(ref, (list, tuple)) else
+                " Keep the same main subject, its exact design and colours, and the same visual style and background as the "
+                "reference picture; change only the view or detail described.")
+        parts.append({"text": prompt + tail})
     body = {"contents": [{"parts": parts}],
             "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": aspect(w, h)}}}
     for attempt in range(2):
@@ -146,7 +151,13 @@ def _openai(prompt, w, h, seed, svc, out, ref=None):
     raise ServiceError("OpenAI returned no picture")
 
 
-ENGINES = {"pollinations": _pollinations, "cloudflare": _cloudflare, "gemini": _gemini, "openai": _openai}
+def _higgsfield(prompt, w, h, seed, svc, out, ref=None):
+    from . import higgsfield
+
+    return higgsfield.picture(prompt, w, h, svc, Path(out))
+
+
+ENGINES = {"pollinations": _pollinations, "cloudflare": _cloudflare, "gemini": _gemini, "openai": _openai, "higgsfield": _higgsfield}
 
 
 # ---------------------------------------------------------------- Earful's own designer (no AI, offline)

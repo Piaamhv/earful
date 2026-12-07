@@ -38,6 +38,19 @@ IMAGE_SERVICES = {
                "help": "Best quality and follows prompts closely. About $0.02–0.04 a picture. Key from aistudio.google.com."},
     "openai": {"label": "OpenAI", "model": "gpt-image-1", "needs_key": True, "needs_account": False,
                "help": "High quality. Roughly $0.02–0.07 a picture. Key from platform.openai.com."},
+    "higgsfield": {"label": "Higgsfield (Soul)", "model": "higgsfield-ai/soul/standard", "needs_key": True, "needs_account": True,
+                   "account_label": "API Key ID", "key_label": "API Key Secret",
+                   "help": "Photographic, cinematic pictures. Pay per picture from your Higgsfield API balance (separate from a "
+                           "higgsfield.ai plan). Key ID and Secret from cloud.higgsfield.ai."},
+}
+# Services that turn a picture into a short moving clip ("Animate scenes" in Professional videos).
+CLIP_SERVICES = {
+    "higgsfield": {"label": "Higgsfield", "model": "kling-video/v2.5-turbo/pro/image-to-video", "needs_key": True, "needs_account": True,
+                   "account_label": "API Key ID", "key_label": "API Key Secret",
+                   "models": ["kling-video/v2.5-turbo/pro/image-to-video", "kling-video/v2.5-turbo/standard/image-to-video",
+                              "minimax/hailuo-2.3/standard/image-to-video"],
+                   "help": "Turns each shot's picture into a 5–10 s moving clip (Kling, Hailuo and more; any image-to-video model "
+                           "path from console.higgsfield.ai works). Paid per clip from your Higgsfield API balance."},
 }
 
 
@@ -97,6 +110,21 @@ def image_services(settings: dict) -> list[dict]:
     return out
 
 
+def clip_services(settings: dict) -> list[dict]:
+    """Clip (image-to-video) services, in the order they're tried. None set up: scenes stay still pictures."""
+    out = []
+    for v in settings.get("clip_services") or []:
+        if isinstance(v, dict) and v.get("service") in CLIP_SERVICES:
+            out.append({"id": v.get("id") or _id(), "service": v["service"],
+                        "model": (v.get("model") or CLIP_SERVICES[v["service"]]["model"]).strip(),
+                        "account": (v.get("account") or "").strip(), "key": (v.get("key") or "").strip()})
+    return out
+
+
+def usable_clip(v: dict) -> bool:
+    return bool(v.get("key")) and bool(v.get("account"))
+
+
 def usable_image(v: dict) -> bool:
     p = IMAGE_SERVICES[v["service"]]
     return (bool(v.get("key")) or not p["needs_key"]) and (bool(v.get("account")) or not p["needs_account"])
@@ -124,12 +152,14 @@ def public(settings: dict) -> dict:
     """What the app's page may see: everything except the keys (only their last 4 characters)."""
     return {"writers": [_public(w) for w in writers(settings)],
             "voice_services": [_public(v) for v in voice_services(settings)],
-            "image_services": [_public(v) for v in image_services(settings)]}
+            "image_services": [_public(v) for v in image_services(settings)],
+            "clip_services": [_public(v) for v in clip_services(settings)]}
 
 
 def save(settings: dict, kind: str, entries: list[dict]) -> None:
     """Store the list the page sent. A blank key means "keep the saved key" for that box."""
-    current = {"writers": writers, "voice_services": voice_services, "image_services": image_services}[kind](settings)
+    current = {"writers": writers, "voice_services": voice_services, "image_services": image_services,
+               "clip_services": clip_services}[kind](settings)
     old = {e["id"]: e for e in current}
     clean = []
     for e in entries:
@@ -144,9 +174,9 @@ def save(settings: dict, kind: str, entries: list[dict]) -> None:
             preset = PROVIDER_PRESETS[p]
             clean.append({"id": eid, "provider": p, "model": (e.get("model") or preset["model"]).strip(),
                           "base_url": (e.get("base_url") or preset["base_url"]).strip(), "key": key})
-        elif kind == "image_services":
+        elif kind in ("image_services", "clip_services"):
             svc = e.get("service")
-            if svc not in IMAGE_SERVICES:
+            if svc not in (CLIP_SERVICES if kind == "clip_services" else IMAGE_SERVICES):
                 continue
             clean.append({"id": eid, "service": svc, "model": (e.get("model") or "").strip(),
                           "account": (e.get("account") or "").strip(), "key": key})

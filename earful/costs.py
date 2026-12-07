@@ -93,6 +93,18 @@ def image(service: str, label: str, model: str) -> None:
     _add({"kind": "image", "service": label, "model": model or "", "usd": IMAGE_PRICES.get(service)})
 
 
+# Picture-to-video clips, USD per second of clip (Higgsfield's published list prices, checked 2026-12-07).
+# Models not listed here show as "price unknown" (a "+" on the total) rather than a guess.
+CLIP_PRICES = {"ltx-2.5-pro": 0.17, "ltx/2.5/pro": 0.17, "pixverse-6": 0.115, "pixverse/6": 0.115, "grok-imagine-video-1.5": 0.25}
+
+
+def clip(service: str, label: str, model: str, seconds: float) -> None:
+    """One animated clip for a video."""
+    rate = next((v for k, v in CLIP_PRICES.items() if k in (model or "").lower()), None)
+    _add({"kind": "clip", "service": label, "model": model or "", "seconds": round(seconds, 2),
+          "usd": None if rate is None else round(rate * seconds, 4)})
+
+
 def summarize(items: list[dict], what: str) -> dict:
     """Group the counted calls into one cost record ("run") for an episode."""
     groups: dict[tuple, dict] = {}

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
+from . import production
 from . import __version__, connections, episodes, images, localtts, online_voices, projects, studio, video, voices
 from .config import PROVIDER_PRESETS, episodes_dir, load_settings, save_settings
 from .llm import LLM, LLMError
@@ -43,6 +44,8 @@ def public_settings(s: dict) -> dict:
     out["has_gemini_key"] = connections.has_voice_service(s, "gemini")
     out["has_azure_key"] = connections.has_voice_service(s, "azure")
     out["has_image_service"] = any(connections.usable_image(v) for v in connections.image_services(s))
+    out["has_clip_service"] = any(connections.usable_clip(v) for v in connections.clip_services(s))
+    out["has_gemini_images"] = any(v["service"] == "gemini" and connections.usable_image(v) for v in connections.image_services(s))
     return out
 
 
@@ -58,6 +61,7 @@ def bootstrap():
         kokoro_ready=voices.kokoro_ready(),
         video_formats=video.FORMATS,
         image_services=connections.IMAGE_SERVICES,
+        clip_services=connections.CLIP_SERVICES,
         studio={"styles": studio.STYLES, "cuts": {k: v["label"] for k, v in studio.CUTS.items()},
                 "looks": {k: v["label"] for k, v in images.LOOKS.items()}},
         version=__version__,
@@ -105,7 +109,7 @@ def openrouter_free_models():
 @app.post("/api/connections/<kind>")
 def save_connections(kind):
     """Save your AI writers or voice services: an ordered list, tried from the top. A blank key keeps the saved one."""
-    if kind not in ("writers", "voice_services", "image_services"):
+    if kind not in ("writers", "voice_services", "image_services", "clip_services"):
         abort(404)
     s = load_settings()
     connections.save(s, kind, (request.get_json(force=True) or {}).get("list") or [])
@@ -116,7 +120,7 @@ def save_connections(kind):
 def _find(kind: str, cid: str) -> dict | None:
     s = load_settings()
     found = {"writers": connections.writers, "voice_services": connections.voice_services,
-             "image_services": connections.image_services}[kind](s)
+             "image_services": connections.image_services, "clip_services": connections.clip_services}[kind](s)
     return next((c for c in found if c["id"] == cid), None)
 
 
@@ -355,13 +359,75 @@ def test_image_service(cid):
     out = Path(tempfile.mkstemp(suffix=".jpg")[1])
     try:
         if not connections.usable_image(svc):
-            raise RuntimeError("Add the API key" + (" and Account ID" if svc["service"] == "cloudflare" else "") + " first.")
+            raise RuntimeError("Add the " + ("API Key ID and Secret" if svc["service"] == "higgsfield" else "API key"
+                                             + (" and Account ID" if svc["service"] == "cloudflare" else "")) + " first.")
         images.generate("a friendly honeybee on a sunflower, morning light", 512, 512, 7, "illustration", out, only=svc)
         return jsonify(ok=True)
     except Exception as exc:
         return jsonify(ok=False, error=str(exc))
     finally:
         out.unlink(missing_ok=True)
+
+
+@app.post("/api/test-clip-service/<cid>")
+def test_clip_service(cid):
+    """Checks the Key ID and Secret without making (and paying for) a clip: asks for a request that doesn't exist."""
+    import uuid as _uuid
+
+    import requests as rq
+
+    from . import higgsfield
+
+    svc = _find("clip_services", cid)
+    if not svc:
+        abort(404)
+    if not connections.usable_clip(svc):
+        return jsonify(ok=False, error="Add the API Key ID and Secret first.")
+    try:
+        r = rq.get(f"{higgsfield.BASE}/requests/{_uuid.uuid4()}/status", headers=higgsfield._headers(svc), timeout=20)
+    except rq.RequestException as exc:
+        return jsonify(ok=False, error=f"Couldn't reach Higgsfield ({exc.__class__.__name__}).")
+    if r.status_code in (401, 403):
+        return jsonify(ok=False, error="Higgsfield didn't accept this Key ID and Secret.")
+    if r.status_code in (200, 404):
+        return jsonify(ok=True, note="Key accepted. (No clip was made, so nothing was charged.)")
+    return jsonify(ok=False, error=f"Higgsfield answered HTTP {r.status_code}: {r.text[:150]}")
+
+
+@app.post("/api/studio/<vid>/assets/<kind>/<aid>/replace")
+def studio_asset_replace(vid, kind, aid):
+    meta = studio.load(vid)
+    f = request.files.get("file")
+    if not meta or not meta.get("production") or not f:
+        abort(400)
+    try:
+        production.replace_asset(meta, kind, aid, f.read())
+    except Exception as exc:
+        return jsonify(error=f"Couldn't use that picture: {exc}"), 400
+    meta["needs_render"] = True
+    studio.save(meta)
+    return jsonify(studio.public(meta))
+
+
+@app.post("/api/studio/<vid>/assets/<kind>/<aid>/regenerate")
+def studio_asset_regenerate(vid, kind, aid):
+    meta = studio.load(vid)
+    if not meta or not production.asset(meta, kind, aid):
+        abort(404)
+    meta.setdefault("redo_assets", []).append(aid)
+    meta["needs_render"] = True
+    studio.save(meta)
+    return jsonify(job=studio.start({}, vid=vid))
+
+
+@app.post("/api/studio/<vid>/professional")
+def studio_make_professional(vid):
+    """Upgrade a video: plan cast, sets and props, make them, redraw the shots from them, animate key shots."""
+    meta = studio.load(vid)
+    if not meta:
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    return jsonify(job=studio.start({"make_pro": True, "animate": data.get("animate", "key")}, vid=vid))
 
 
 @app.post("/api/revoice/<episode_id>")

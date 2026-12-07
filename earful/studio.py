@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import costs, episodes, images, jobctl, music, songmap, video, voices
+from . import costs, episodes, images, jobctl, music, production, songmap, video, voices
 from .config import episodes_dir, load_settings
 
 SR = 24_000      # narration files
@@ -324,13 +324,21 @@ def build_assets(meta: dict, progress, new_pictures: bool = False) -> None:
         jobctl.check()
     w, h = REQUEST_SIZE[opts["format"]]
     drawn = images.DESIGNER_LABEL
+    pro = bool(meta.get("production")) and opts.get("production") == "pro"
+    if pro:
+        production.make_assets(meta, progress, set(meta.pop("redo_assets", [])))
 
     def ref_for(i: int):
         """Scenes after the first use the first AI picture as a reference (Gemini keeps the same subject and style)."""
+        if pro:
+            return production.refs(meta, sc_now[0]) or None
         if i == 0:
             return None
         first = next((x for x in meta["scenes"] if x.get("image") and x.get("image_by") not in ("", drawn)), None)
         return folder / first["image"] if first and first is not sc_now[0] and (folder / first["image"]).is_file() else None
+
+    def prompt_for(sc: dict) -> str:
+        return production.shot_prompt(meta, sc) if pro else picture_prompt(meta, sc)
 
     sc_now = [None]
     for i, sc in enumerate(meta["scenes"]):
@@ -338,17 +346,21 @@ def build_assets(meta: dict, progress, new_pictures: bool = False) -> None:
         stale = (new_pictures is True or (new_pictures == "drawn" and sc.get("image_by") == drawn)
                  or not sc.get("image") or not (folder / sc["image"]).is_file()
                  or sc.get("image_prompt_used") != sc["image_prompt"] or sc.get("image_look") != opts["look"]
+                 or (pro and sc.get("refs_used") != production.refs_signature(meta, sc))
+                 or (pro and sc.get("shot_used") != production.shot_signature(sc))
                  or sc.get("image_format") != opts["format"])
         if stale:
             progress(0.45 + 0.33 * i / n, f"Making the picture for scene {i + 1} of {n}…")
             name = f"scenes/{sc['id']}-{int(time.time() * 1000) % 100000}.jpg"
             seed = zlib.crc32((meta["id"] + sc["id"] + sc["image_prompt"]).encode()) % 1_000_000
-            _, by = images.generate(picture_prompt(meta, sc), w, h, seed, opts["look"], folder / name, sc.get("emoji", ""),
+            _, by = images.generate(prompt_for(sc), w, h, seed, opts["look"], folder / name, "" if pro else sc.get("emoji", ""),
                                     designer_only=opts.get("pictures") == "designer",
                                     emoji_at=emoji_spot(STYLES.get(meta["style"], STYLES["storytelling"])["layout"], opts["format"]),
                                     palette_key=meta.get("bible") or meta.get("title", ""), ref=ref_for(i))
             old = sc.get("image")
             sc.update(image=name, image_by=by, image_prompt_used=sc["image_prompt"], image_look=opts["look"], image_format=opts["format"])
+            if pro:
+                sc.update(refs_used=production.refs_signature(meta, sc), shot_used=production.shot_signature(sc))
             if old and old != name:
                 (folder / old).unlink(missing_ok=True)
         jobctl.check()
@@ -360,7 +372,7 @@ def build_assets(meta: dict, progress, new_pictures: bool = False) -> None:
             progress(0.78, f"Trying again for {len(again) - j} picture{'s' if len(again) - j > 1 else ''} the picture service skipped…")
             name = f"scenes/{sc['id']}-{int(time.time() * 1000) % 100000}.jpg"
             seed = random.randint(0, 999_999)
-            _, by = images.generate(picture_prompt(meta, sc), w, h, seed, opts["look"], folder / name, sc.get("emoji", ""),
+            _, by = images.generate(prompt_for(sc), w, h, seed, opts["look"], folder / name, "" if pro else sc.get("emoji", ""),
                                     emoji_at=emoji_spot(STYLES.get(meta["style"], STYLES["storytelling"])["layout"], opts["format"]),
                                     palette_key=meta.get("bible") or meta.get("title", ""), ref=ref_for(meta["scenes"].index(sc)),
                                     patient=False)
@@ -371,6 +383,10 @@ def build_assets(meta: dict, progress, new_pictures: bool = False) -> None:
                 (folder / name).unlink(missing_ok=True)
             jobctl.check()
     meta["drawn"] = sum(1 for sc in meta["scenes"] if sc.get("image_by") == drawn) if opts.get("pictures") != "designer" else 0
+    if pro:
+        production.write_index(meta)
+        if opts.get("animate", "key") != "none" or any(sc.get("clip") for sc in meta["scenes"]):
+            production.make_clips(meta, timeline(meta), progress)
 
 
 def new_picture(vid: str, index: int, prompt: str | None = None) -> dict:
@@ -383,14 +399,19 @@ def new_picture(vid: str, index: int, prompt: str | None = None) -> dict:
     (folder / "scenes").mkdir(parents=True, exist_ok=True)
     w, h = REQUEST_SIZE[meta["options"]["format"]]
     name = f"scenes/{sc['id']}-{int(time.time() * 1000) % 100000}.jpg"
+    pro = bool(meta.get("production")) and meta["options"].get("production") == "pro"
     costs.begin()
     try:
-        _, by = images.generate(picture_prompt(meta, sc), w, h, random.randint(0, 999_999), meta["options"]["look"], folder / name,
-                                sc.get("emoji", ""), designer_only=meta["options"].get("pictures") == "designer",
+        _, by = images.generate(production.shot_prompt(meta, sc) if pro else picture_prompt(meta, sc), w, h, random.randint(0, 999_999),
+                                meta["options"]["look"], folder / name,
+                                "" if pro else sc.get("emoji", ""), designer_only=meta["options"].get("pictures") == "designer",
                                 emoji_at=emoji_spot(STYLES.get(meta["style"], STYLES["storytelling"])["layout"], meta["options"]["format"]),
-                                    palette_key=meta.get("bible") or meta.get("title", ""))
+                                palette_key=meta.get("bible") or meta.get("title", ""),
+                                ref=production.refs(meta, sc) or None if pro else None)
     finally:
         items = costs.end()
+    if pro:
+        sc.update(refs_used=production.refs_signature(meta, sc), shot_used=production.shot_signature(sc))
     if sc.get("image"):
         (folder / sc["image"]).unlink(missing_ok=True)
     sc.update(image=name, image_by=by, image_prompt_used=sc["image_prompt"], image_look=meta["options"]["look"],
@@ -558,8 +579,57 @@ def _ease(p: float) -> float:
     return p * p * (3 - 2 * p)
 
 
+class ClipReader:
+    """Frames of an animated clip, read in order through ffmpeg, scaled and cropped to fill the video's frame."""
+
+    OPEN: list = []
+
+    def __init__(self, path: Path, size: tuple[int, int]):
+        self.path, self.size = path, size
+        self.proc = None
+        self.index, self.last = -1, None
+
+    def _start(self):
+        w, h = self.size
+        self.proc = subprocess.Popen([video.ffmpeg(), "-v", "error", "-i", str(self.path), "-an",
+                                      "-vf", f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps={FPS}",
+                                      "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        ClipReader.OPEN.append(self)
+
+    def frame(self, n: int) -> np.ndarray | None:
+        """Frame n (0-based); after the clip's end, its last frame. None if the clip can't be read at all."""
+        if self.proc is None and self.last is None:
+            self._start()
+        w, h = self.size
+        while self.index < n and self.proc is not None:
+            raw = self.proc.stdout.read(w * h * 3)
+            if len(raw) < w * h * 3:
+                self.close()
+                break
+            self.last = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+            self.index += 1
+        return self.last
+
+    def close(self):
+        if self.proc is not None:
+            try:
+                self.proc.stdout.close()
+                self.proc.kill()
+                self.proc.wait(timeout=5)
+            except Exception:
+                pass
+            self.proc = None
+        if self in ClipReader.OPEN:
+            ClipReader.OPEN.remove(self)
+
+    @classmethod
+    def close_all(cls):
+        for r in list(cls.OPEN):
+            r.close()
+
+
 class Shot:
-    """One scene on screen: its picture with a slow camera move, and its text layers."""
+    """One scene on screen: its animated clip, or its picture with a slow camera move; and its text layers."""
 
     def __init__(self, meta, i, sc, span, size, opts, layout):
         from PIL import Image
@@ -584,11 +654,31 @@ class Shot:
         self.punch = opts["cuts"] == "fast"
         self.layers: dict = {}
         self.sc, self.i, self.meta, self.opts = sc, i, meta, opts
+        self.clip = None
+        if sc.get("clip") and sc.get("clip_for") == sc.get("image") and (folder / sc["clip"]).is_file():
+            self.clip = ClipReader(folder / sc["clip"], size)
+            self.clip_len = float(sc.get("clip_len") or 5)
 
     def picture(self, t: float) -> np.ndarray:
         from PIL import Image
 
         a, b = self.span
+        if self.clip is not None:
+            # Play the clip from the start of the scene. A clip shorter than its scene is slowed (up to 1.5×), then
+            # its last frame is held with a gentle push-in, so the shot never jumps back to the still.
+            local = max(0.0, t - a)
+            speed = max(1 / 1.5, min(1.0, self.clip_len / max(0.1, b - a)))
+            frame = self.clip.frame(int(local * speed * FPS))
+            if frame is not None:
+                over = local * speed - self.clip_len
+                if over > 0:
+                    z = 1.0 + min(0.06, 0.012 * over)
+                    w, h = self.size
+                    cw, ch = w / z, h / z
+                    img = Image.fromarray(frame)
+                    return np.asarray(img.resize((w, h), Image.BILINEAR, box=((w - cw) / 2, (h - ch) / 2, (w + cw) / 2, (h + ch) / 2)))
+                return frame.copy()  # writable: text layers are drawn onto it
+            self.clip = None  # unreadable clip: fall back to the still picture
         p = _ease(min(1.0, max(0.0, (t - a) / max(0.1, b - a))))
         z = self.z0 + (self.z1 - self.z0) * p
         if self.punch:  # a quick push-in at the start of each fast cut
@@ -1273,9 +1363,11 @@ def render(meta: dict, progress) -> dict:
             raise RuntimeError(f"ffmpeg couldn't make the video: {err[-400:]}")
     except BaseException:
         proc.kill()
+        ClipReader.close_all()
         path.unlink(missing_ok=True)
         raise
     _PREP.clear()
+    ClipReader.close_all()
     if thumb is not None:
         Image.fromarray(thumb).resize((w // 3, h // 3)).save(folder / "thumb.jpg", quality=85)
     old = meta.get("file")
@@ -1327,9 +1419,20 @@ def _run(job_id: str, req: dict, source_text: str, vid: str | None, new_pictures
         if vid:
             meta = load(vid)
             what = "Re-rendered"
+            if req.get("make_pro"):
+                what = "Made professional"
+                meta["options"].update(production="pro", animate=req.get("animate") if req.get("animate") in ("key", "all", "none") else "key")
+                if meta["options"].get("pictures") == "designer":
+                    meta["options"]["pictures"] = "ai"
+                if not meta.get("production"):
+                    meta["production"] = production.plan(meta, progress)
+                save(meta)
         else:
             what = "Made the video"
-            opts = {k: req.get(k) for k in ("format", "seconds", "music", "cuts", "look", "captions", "narration", "voice", "speed", "pictures")}
+            opts = {k: req.get(k) for k in ("format", "seconds", "music", "cuts", "look", "captions", "narration", "voice", "speed", "pictures",
+                                            "production", "animate")}
+            opts["production"] = "pro" if opts.get("production") == "pro" else "quick"
+            opts["animate"] = opts.get("animate") if opts.get("animate") in ("key", "all", "none") else "key"
             opts["format"] = opts["format"] if opts["format"] in video.FORMATS else "reel"
             opts["cuts"] = opts["cuts"] if opts["cuts"] in CUTS else "smooth"
             opts["look"] = opts["look"] if opts["look"] in images.LOOKS else "cinematic"
@@ -1352,6 +1455,8 @@ def _run(job_id: str, req: dict, source_text: str, vid: str | None, new_pictures
                 meta.update(storyboard_music(req, meta["song_map"], progress))
             else:
                 meta.update(storyboard(dict(req, style=meta["style"]), source_text, progress))
+            if opts["production"] == "pro" and opts.get("pictures") != "designer":
+                meta["production"] = production.plan(meta, progress)
             save(meta)
             job["video_id"] = meta["id"]
         build_assets(meta, progress, new_pictures)
@@ -1386,6 +1491,21 @@ def update(vid: str, data: dict) -> dict:
     meta = load(vid)
     if "title" in data:
         meta["title"] = str(data["title"])[:120]
+    if meta.get("production") and isinstance(data.get("production"), dict):
+        prod = data["production"]
+        if "style" in prod and str(prod["style"] or "").strip() != meta["production"].get("style"):
+            meta["production"]["style"] = str(prod["style"] or "").strip()[:700]
+        for kind, items in (prod.get("assets") or {}).items():
+            for item in items if isinstance(items, list) else []:
+                a = production.asset(meta, kind, str(item.get("id")))
+                if a is None:
+                    continue
+                if "name" in item:
+                    a["name"] = str(item["name"] or a["name"]).strip()[:40]
+                if "look" in item and str(item["look"] or "").strip() != a["look"]:
+                    a["look"] = str(item["look"]).strip()[:600]
+                    meta.setdefault("redo_assets", []).append(a["id"])  # new description: a new picture next render
+        meta["needs_render"] = True
     if "bible" in data:
         meta["bible"] = str(data["bible"] or "")[:600]
     if isinstance(data.get("scenes"), list):
@@ -1393,9 +1513,14 @@ def update(vid: str, data: dict) -> dict:
         scenes = []
         for s in data["scenes"][:40]:
             base = dict(old.get(s.get("id"), {"id": uuid.uuid4().hex[:6], "image": "", "audio": "", "audio_text": "", "image_prompt_used": ""}))
-            for f in ("narration", "heading", "image_prompt", "emoji", "chapter", "caption"):
+            for f in ("narration", "heading", "image_prompt", "emoji", "chapter", "caption", "shot", "action", "motion", "location"):
                 if f in s:
                     base[f] = str(s[f] or "").strip()
+            for f in ("cast", "props"):
+                if f in s and isinstance(s[f], list):
+                    base[f] = [str(x) for x in s[f]][:3]
+            if "animate" in s:
+                base["animate"] = bool(s["animate"])
             if "labels" in s:
                 lab = s["labels"] if isinstance(s["labels"], list) else str(s["labels"]).split(",")
                 base["labels"] = [str(x).strip()[:28] for x in lab if str(x).strip()][:2]
@@ -1413,7 +1538,7 @@ def update(vid: str, data: dict) -> dict:
         meta["scenes"] = scenes
     if isinstance(data.get("options"), dict):
         o = data["options"]
-        for k in ("format", "music", "cuts", "look", "captions", "narration", "voice", "speed", "pictures", "title_card"):
+        for k in ("format", "music", "cuts", "look", "captions", "narration", "voice", "speed", "pictures", "title_card", "animate"):
             if k in o:
                 meta["options"][k] = o[k]
         if meta.get("style") == "musicvideo":  # the song stays the soundtrack, untouched

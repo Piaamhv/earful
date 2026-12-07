@@ -1,5 +1,22 @@
 # Earful changelog
 
+## 0.14.0 (2026-12-07)
+
+**New: Professional videos** (New Video → Production → Professional)
+A real production pipeline instead of one picture per scene:
+1. **Pre-production**: after the storyboard, your AI writer acts as production designer, casting director and director of photography. It fixes a **visual style**, casts **up to 3 characters** (exact age, face, hair and clothing), designs **up to 4 sets** and **up to 3 key props**, and plans every shot: who and what is in it, the framing (wide, medium, close-up…), the action, the camera and subject movement, and whether it should move.
+2. **Assets, in the video's own folder**: a reference picture for each, in `assets/characters/`, `assets/locations/` and `assets/props/` (character sheets show a full-body view and a portrait), plus `assets/assets.json`, an index of every asset, its description, the exact prompt and who made it.
+3. **Shots drawn from the assets**: each shot's picture is made with its cast, set and prop pictures as references, so the same people, clothes, places and objects appear in every shot. This works with **Google Gemini** as your first picture service (other services get the written descriptions).
+4. **Animated shots**: the key shots (or every shot, or none: your choice) are turned into **5–10 second moving clips** by **Higgsfield** (Kling 2.5 by default; Hailuo 2.3 and any other image-to-video model path from console.higgsfield.ai work too). Clips are saved in `clips/` and play in the video, slowed slightly or held on their last frame when a scene runs longer. A shot whose clip fails stays a picture with a camera move, and the video page says why.
+- **The video page** shows the production: the visual style, and a card per character, set and prop with its picture and description. **Edit a description**, ask for a **New picture**, or **Use my picture** (a photo of the real product, a portrait you may use); the shots that use it are redrawn on the next render. Each shot shows its framing, who's in it, its action and movement, and an **Animate** switch.
+- **Make it professional**: any existing studio video can be upgraded from its page.
+
+**New: Higgsfield**
+- **Settings → Video clips**: add Higgsfield with your **API Key ID and Secret** (from cloud.higgsfield.ai). **Test** checks the key without making a clip, so it costs nothing.
+- Higgsfield's **Soul** model is also available as a picture service.
+- Clips appear in the cost overview. Higgsfield's API has its own dollar balance, separate from a higgsfield.ai plan; models without a published per-second price show as "price unknown".
+
+
 ## 0.13.0 (2026-12-07)
 
 **New style: How it works (3D)**, modelled on engineering explainer channels:

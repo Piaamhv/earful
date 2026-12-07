@@ -44,6 +44,7 @@ async function boot() {
   const b = await api("/api/bootstrap");
   state.videoFormats = b.video_formats || {};
   state.imageServices = b.image_services || {};
+  state.clipServices = b.clip_services || {};
   state.studio = b.studio || { styles: {}, cuts: {}, looks: {} };
   state.settings = b.settings; state.providers = b.providers; state.voiceServices = b.voice_services || {}; state.styles = b.styles; state.projects = b.projects || [];
   $("app-version").textContent = b.version ? `v${b.version}` : "";
@@ -903,6 +904,7 @@ function openSettings() {
   renderConns("writers");
   renderConns("voice_services");
   renderConns("image_services");
+  renderConns("clip_services");
   $("settings").classList.remove("hidden");
   watchEngines();
 }
@@ -914,16 +916,19 @@ $("s-temp").oninput = () => ($("s-temp-out").textContent = (+$("s-temp").value).
 const CONN = {
   writers: { el: "s-writers", typeKey: "provider", order: ["gemini", "openai", "openrouter_free", "anthropic", "openrouter", "groq", "ollama", "lmstudio", "custom"] },
   voice_services: { el: "s-voices", typeKey: "service", order: ["gemini", "openai", "elevenlabs", "azure"] },
-  image_services: { el: "s-images", typeKey: "service", order: ["pollinations", "cloudflare", "gemini", "openai"] },
+  image_services: { el: "s-images", typeKey: "service", order: ["pollinations", "cloudflare", "gemini", "higgsfield", "openai"] },
+  clip_services: { el: "s-clips", typeKey: "service", order: ["higgsfield"] },
 };
-let drafts = { writers: [], voice_services: [], image_services: [] };
+let drafts = { writers: [], voice_services: [], image_services: [], clip_services: [] };
 const testMarks = {};  // connection id -> {ok, text}
-const presets = (kind) => ({ writers: state.providers, voice_services: state.voiceServices, image_services: state.imageServices }[kind]);
+const presets = (kind) => ({ writers: state.providers, voice_services: state.voiceServices, image_services: state.imageServices, clip_services: state.clipServices }[kind]);
+const isMedia = (kind) => kind === "image_services" || kind === "clip_services";
 
 function loadDrafts() {
   drafts.writers = (state.settings.writers || []).map((c) => ({ ...c, key: "" }));
   drafts.voice_services = (state.settings.voice_services || []).map((c) => ({ ...c, key: "" }));
   drafts.image_services = (state.settings.image_services || []).map((c) => ({ ...c, key: "" }));
+  drafts.clip_services = (state.settings.clip_services || []).map((c) => ({ ...c, key: "" }));
 }
 
 function newConn(kind) {
@@ -931,13 +936,13 @@ function newConn(kind) {
   const type = CONN[kind].order.find((t) => !used.includes(t)) || CONN[kind].order[0];
   const id = Math.random().toString(36).slice(2, 10);
   if (kind === "writers") { const p = state.providers[type]; return { id, provider: type, model: p.model, base_url: p.base_url, key: "", key_hint: "" }; }
-  if (kind === "image_services") return { id, service: type, model: state.imageServices[type].model, account: "", key: "", key_hint: "" };
+  if (isMedia(kind)) return { id, service: type, model: presets(kind)[type].model, account: "", key: "", key_hint: "" };
   return { id, service: type, model: state.voiceServices[type].model, region: "", key: "", key_hint: "" };
 }
 
 function renderConns(kind) {
   const box = $(CONN[kind].el), list = drafts[kind], typeKey = CONN[kind].typeKey;
-  const what = { writers: "AI writer", voice_services: "voice service", image_services: "picture service" }[kind];
+  const what = { writers: "AI writer", voice_services: "voice service", image_services: "picture service", clip_services: "clip service" }[kind];
   box.innerHTML = "";
   list.forEach((c, i) => {
     const preset = presets(kind)[c[typeKey]];
@@ -956,9 +961,9 @@ function renderConns(kind) {
       <div class="row between"><span>${kind === "writers" ? "Provider" : "Service"}</span><select data-f="${typeKey}">${options}</select></div>
       ${kind === "voice_services" && c.service === "azure" ? "" : `<div class="row between"><span>Model</span><input data-f="model" list="dl-${c.id}" placeholder="${escapeHtml(kind === "writers" ? preset.model || "model name" : preset.model || "automatic")}" value="${escapeHtml(c.model || "")}"><datalist id="dl-${c.id}"></datalist></div>`}
       ${kind === "writers" ? `<div class="row between"><span>Address</span><input data-f="base_url" placeholder="https://…/v1" value="${escapeHtml(c.base_url || "")}"></div>` : ""}
-      ${kind === "image_services" && preset.needs_account ? `<div class="row between"><span>Account ID</span><input data-f="account" placeholder="from the Cloudflare dashboard" value="${escapeHtml(c.account || "")}"></div>` : ""}
+      ${isMedia(kind) && preset.needs_account ? `<div class="row between"><span>${escapeHtml(preset.account_label || "Account ID")}</span><input data-f="account" placeholder="${preset.account_label ? "from cloud.higgsfield.ai" : "from the Cloudflare dashboard"}" value="${escapeHtml(c.account || "")}"></div>` : ""}
       ${kind === "voice_services" && preset.needs_region ? `<div class="row between"><span>Region</span><input data-f="region" placeholder="e.g. westeurope" value="${escapeHtml(c.region || "")}"></div>` : ""}
-      ${needsKey ? `<div class="row between"><span>API key</span><span class="key-field"><input data-f="key" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(keyPh)}"><button class="kb" data-act="show" title="Show what you type">${eye}</button></span></div>` : ""}
+      ${needsKey ? `<div class="row between"><span>${escapeHtml(preset.key_label || "API key")}</span><span class="key-field"><input data-f="key" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(keyPh)}"><button class="kb" data-act="show" title="Show what you type">${eye}</button></span></div>` : ""}
       <div class="row between"><span class="muted conn-out">${escapeHtml(mark ? mark.text : help || "Your key stays on this Mac.")}</span><button class="secondary" data-act="test">Test</button></div>`;
     card.querySelectorAll("[data-f]").forEach((el) => {
       el.onchange = () => {
@@ -990,6 +995,7 @@ function renderConns(kind) {
     });
     box.appendChild(card);
     if (kind === "writers" && preset.free) fillModelMenu(c.id);
+    if (preset.models) { const dl = card.querySelector(`#dl-${c.id}`); if (dl) dl.innerHTML = preset.models.map((m) => `<option value="${escapeHtml(m)}">`).join(""); }
   });
   const plus = document.createElement("button");
   plus.className = "key-plus";
@@ -1047,9 +1053,9 @@ async function testConn(kind, c, card) {
   const out = card.querySelector(".conn-out");
   out.textContent = "Testing…";
   await saveConns(kind);
-  const path = { writers: `/api/test-writer/${c.id}`, voice_services: `/api/test-voice-service/${c.id}`, image_services: `/api/test-image-service/${c.id}` }[kind];
+  const path = { writers: `/api/test-writer/${c.id}`, voice_services: `/api/test-voice-service/${c.id}`, image_services: `/api/test-image-service/${c.id}`, clip_services: `/api/test-clip-service/${c.id}` }[kind];
   const r = await api(path, { method: "POST", json: { language: $("language").value } });
-  testMarks[c.id] = { ok: r.ok, text: r.ok ? (kind === "writers" ? `✓ Works: “${r.reply.slice(0, 40)}”` : kind === "image_services" ? "✓ Works: it made a test picture." : "✓ Works.") : `✕ ${r.error.slice(0, 200)}` };
+  testMarks[c.id] = { ok: r.ok, text: r.ok ? (kind === "writers" ? `✓ Works: “${r.reply.slice(0, 40)}”` : kind === "image_services" ? "✓ Works: it made a test picture." : kind === "clip_services" ? `✓ ${r.note || "Works."}` : "✓ Works.") : `✕ ${r.error.slice(0, 200)}` };
   card.classList.toggle("ok", r.ok); card.classList.toggle("bad", !r.ok);
   out.textContent = testMarks[c.id].text;
 }
@@ -1064,6 +1070,7 @@ async function saveSettings() {
   await saveConns("writers");
   await saveConns("voice_services");
   await saveConns("image_services");
+  await saveConns("clip_services");
   const r = await api("/api/settings", { method: "POST", json: payload });
   state.settings = r.settings;
   if (folderChanged) refreshLibrary();
@@ -1172,7 +1179,7 @@ $("vs-create").onclick = async () => {
 };
 
 // ------------------------------------------------------------ the video studio: a video from scratch
-const SV = { style: "storytelling", format: "reel" };
+const SV = { style: "storytelling", format: "reel", production: "quick" };
 const MUSIC_LABELS = { off: "Off", cinematic: "Cinematic", ambient: "Ambient", lofi: "Lo-fi", upbeat: "Upbeat", calm: "Calm", jazz: "Jazzy", news: "News", playful: "Playful" };
 const fmtSecs = (s) => (s >= 90 ? `${Math.floor(s / 60)} min${s % 60 ? " " + Math.round(s % 60) + " s" : ""}` : `${Math.round(s)} s`);
 
@@ -1213,6 +1220,29 @@ async function openStudioNew() {
 }
 function openStudioChips() { document.querySelectorAll("#sv-styles .chip").forEach((c, i) => c.classList.toggle("on", SV.order[i] === SV.style)); }
 
+function setProduction(p) {
+  SV.production = p;
+  document.querySelectorAll("#sv-production button").forEach((b) => b.classList.toggle("on", b.dataset.p === p));
+  $("sv-animate-row").classList.toggle("hidden", p !== "pro");
+  proNote();
+}
+document.querySelectorAll("#sv-production button").forEach((b) => (b.onclick = () => setProduction(b.dataset.p)));
+$("sv-animate").onchange = proNote;
+$("sv-seconds").addEventListener("input", proNote);
+function proNote() {
+  const box = $("sv-pro-note");
+  if (SV.production !== "pro") { box.classList.add("hidden"); return; }
+  const st = state.settings;
+  const scenes = Math.max(3, Math.round((+$("sv-seconds").value || 60) / (state.studio.styles[SV.style]?.per_scene || 8)));
+  const anim = $("sv-animate").value === "all" ? scenes : $("sv-animate").value === "key" ? Math.ceil(scenes / 2) : 0;
+  const notes = [`<b>Professional:</b> Earful casts the characters, designs the sets and key props and makes a reference picture of each (kept in the video's assets folder; you can swap in your own), draws every shot from them so they stay the same, then animates ${anim ? `about ${anim} of ~${scenes} shots` : "no shots"}. It takes longer: count on a few minutes per animated shot.`];
+  if (!st.has_gemini_images) notes.push("⚠ Add <b>Google Gemini</b> as your first picture service (Settings → Pictures) so characters and places look the same in every shot; other services only get a written description.");
+  if (anim && !st.has_clip_service) notes.push("⚠ To animate shots, add <b>Higgsfield</b> under Settings → Video clips. Without it, shots stay pictures with a camera move.");
+  if (anim && st.has_clip_service) notes.push(`Clips are paid per second from your Higgsfield balance (roughly $0.10–0.25 a second depending on the model: about $${(anim * 5 * 0.1).toFixed(0)}–${(anim * 5 * 0.25).toFixed(0)} for ${anim} five-second clips). The exact cost shows on the video afterwards.`);
+  box.innerHTML = notes.join("<br>");
+  box.classList.remove("hidden");
+}
+
 function applyStudioStyle() {
   const s = state.studio.styles[SV.style];
   const r = s.recommend;
@@ -1223,6 +1253,8 @@ function applyStudioStyle() {
   $("sv-captions-row").classList.toggle("hidden", mv);
   $("sv-voice").closest(".row").classList.toggle("hidden", mv);
   $("sv-music").disabled = mv;
+  $("sv-production").closest(".row").classList.toggle("hidden", mv);
+  if (mv) setProduction("quick"); else proNote();
   $("sv-topic").placeholder = mv ? "Song title, and an idea for the video if you have one (optional)" : "How honeybees tell each other where the flowers are";
   setStudioFormat(r.format);
   $("sv-seconds").value = r.seconds; $("sv-seconds-out").textContent = fmtSecs(r.seconds);
@@ -1278,6 +1310,7 @@ $("sv-create").onclick = async () => {
     voice: $("sv-voice").value, narration: !!$("sv-voice").value, music: $("sv-music").value, captions: $("sv-captions").checked,
     speed: 1.0, notes: $("sv-notes").value.trim(), urls: $("sv-urls").value.split("\n"),
     lyrics: mv ? $("sv-lyrics").value.trim() : "",
+    production: mv ? "quick" : SV.production || "quick", animate: $("sv-animate").value,
   };
   if (mv) Object.assign(req, { music: "own", voice: "", narration: false, captions: false });
   const fd = new FormData();
@@ -1331,6 +1364,7 @@ function renderStudioVideo() {
   $("vp-titlecard").checked = o.title_card !== false;
   renderVerify(v);
   renderMusicInfo(v);
+  renderPro(v);
   const drawn = v.drawn || 0;
   $("vp-drawn").classList.toggle("hidden", !drawn || o.pictures === "designer");
   $("vp-drawn-text").textContent = drawn ? `${drawn} of ${v.scenes.length} pictures are Earful's own drawings, because the picture service was busy or failed. A paid service in Settings → Pictures (e.g. your Google Gemini key) avoids this.` : "";
@@ -1372,6 +1406,7 @@ function renderScenes() {
   box.innerHTML = "";
   const layout = state.studio.styles[VP.style]?.layout;
   const mv = VP.style === "musicvideo";
+  const pro = !!VP.production && VP.options.production === "pro";
   const secAt = (t) => (VP.song_map?.sections || []).find((s) => s.start <= t && t < s.end);
   VP.scenes.forEach((sc, i) => {
     const span = mv && VP.spans ? VP.spans[i] : null;
@@ -1390,9 +1425,17 @@ function renderScenes() {
         ${layout === "slides" ? `<label>Key points <small class="muted">one per line</small><textarea data-f="bullets" dir="auto" rows="2">${escapeHtml((sc.bullets || []).join("\n"))}</textarea></label>` : ""}
         <label>${mv ? "What happens <small class=\"muted\">a note for you; the picture idea below makes the picture</small>" : layout === "quote" ? "Words on screen" : "Narration"}<textarea data-f="narration" dir="auto" rows="${mv ? 1 : 3}">${escapeHtml(sc.narration || "")}</textarea></label>
         <label>Picture idea <small class="muted">in English works best</small><textarea data-f="image_prompt" rows="2">${escapeHtml(sc.image_prompt || "")}</textarea></label>
+        ${pro ? `<div class="shot-row">
+          <label>Framing<input data-f="shot" value="${escapeHtml(sc.shot || "")}" placeholder="medium, close-up…"></label>
+          <label>In this shot<span class="shot-cast">${escapeHtml(castNames(sc) || "no cast")}</span></label>
+          <label class="shot-animate"><input type="checkbox" data-f="animate" ${sc.animate ? "checked" : ""}> Animate${sc.clip ? ` <span class="clip-badge" title="${escapeHtml(sc.clip_by || "")}">🎬 ${sc.clip_len || ""} s clip</span>` : ""}</label>
+        </div>
+        <label>Action <small class="muted">what happens in the shot</small><input data-f="action" value="${escapeHtml(sc.action || "")}"></label>
+        <label>Movement <small class="muted">for the clip: camera and subject</small><input data-f="motion" value="${escapeHtml(sc.motion || "")}"></label>` : ""}
       </div>`;
     card.querySelectorAll("[data-f]").forEach((el) => (el.onchange = () => {
       const fld = el.dataset.f;
+      if (fld === "animate") { sc.animate = el.checked; return saveStudio({ scenes: VP.scenes }); }
       sc[fld] = fld === "bullets" ? el.value.split("\n").map((x) => x.trim()).filter(Boolean)
         : fld === "labels" ? el.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 2) : el.value;
       saveStudio({ scenes: VP.scenes });
@@ -1416,6 +1459,62 @@ function renderScenes() {
       }
     }));
     box.appendChild(card);
+  });
+}
+
+function castNames(sc) {
+  const a = VP.production?.assets || {};
+  const find = (kind, id) => (a[kind] || []).find((x) => x.id === id)?.name;
+  return [...(sc.cast || []).map((id) => find("characters", id)), find("locations", sc.location), ...(sc.props || []).map((id) => find("props", id))].filter(Boolean).join(" · ");
+}
+
+// Cast & sets: the production's reference pictures (in the video's assets folder), editable and replaceable.
+const KIND_NAMES = { characters: "Cast", locations: "Sets", props: "Key props" };
+function renderPro(v) {
+  const box = $("vp-pro");
+  const pro = v.production && v.options.production === "pro";
+  $("vp-upsell").classList.toggle("hidden", !!pro || v.style === "musicvideo");
+  if (!pro) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  const p = v.production;
+  const groups = Object.entries(KIND_NAMES).filter(([k]) => (p.assets[k] || []).length).map(([kind, label]) => `
+    <div class="group-title">${label}</div>
+    <div class="asset-grid">${p.assets[kind].map((a) => `
+      <div class="asset card" data-kind="${kind}" data-id="${escapeHtml(a.id)}">
+        <div class="asset-pic">${a.file ? `<img src="${studioSrc(v.id, a.file)}" alt="">` : `<span class="muted">made at render</span>`}</div>
+        <input class="asset-name" data-a="name" dir="auto" value="${escapeHtml(a.name)}">
+        ${a.role ? `<small class="muted">${escapeHtml(a.role)}</small>` : ""}
+        <textarea data-a="look" rows="3" title="Describe exactly how it looks (English works best)">${escapeHtml(a.look)}</textarea>
+        <small class="muted">${escapeHtml(a.by === "your picture" ? "Your picture" : a.by ? "Made by " + a.by : "")}</small>
+        <span class="asset-actions"><button class="secondary" data-act="regen">New picture</button>
+          <label class="secondary button-like">Use my picture…<input type="file" accept="image/*" hidden data-act="replace"></label></span>
+      </div>`).join("")}</div>`).join("");
+  box.innerHTML = `<div class="group-title">Production <span class="muted">cast, sets and props are kept in the video's folder under assets/</span></div>
+    <div class="card pro-style"><label>Visual style <small class="muted">used for every picture</small><textarea id="vp-pro-style" rows="2">${escapeHtml(p.style || "")}</textarea></label></div>
+    ${groups}
+    ${v.clip_note ? `<p class="drawn-note">${escapeHtml(v.clip_note)}</p>` : ""}
+    <p class="footnote">Every shot is drawn with its cast and set pictures as references${v.has_refs === false ? "" : " (with Google Gemini as your first picture service)"}, so faces, clothes and places stay the same. Change a description and re-render, ask for a new picture, or use your own (a photo of the real product, a portrait you may use). Shots that use it are redrawn.</p>`;
+  box.classList.remove("hidden");
+  $("vp-pro-style").onchange = () => saveStudio({ production: { style: $("vp-pro-style").value } });
+  box.querySelectorAll(".asset").forEach((card) => {
+    const kind = card.dataset.kind, id = card.dataset.id;
+    card.querySelectorAll("[data-a]").forEach((el) => (el.onchange = () =>
+      saveStudio({ production: { assets: { [kind]: [{ id, [el.dataset.a]: el.value }] } } })));
+    card.querySelector('[data-act="regen"]').onclick = async () => {
+      await api(`/api/studio/${encodeURIComponent(v.id)}/assets/${kind}/${encodeURIComponent(id)}/regenerate`, { method: "POST" });
+      toast("Making a new picture and redrawing the shots that use it… follow it in the sidebar.", 6000);
+      pollJobs();
+    };
+    card.querySelector('[data-act="replace"]').onchange = async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const form = new FormData(); form.append("file", f);
+      try {
+        VP = await api(`/api/studio/${encodeURIComponent(v.id)}/assets/${kind}/${encodeURIComponent(id)}/replace`, { method: "POST", body: form });
+        renderStudioVideo();
+        $("vp-render-bar").classList.remove("hidden");
+        toast("Using your picture. Re-render to redraw the shots with it.", 6000);
+      } catch (err) { toast(err.message, 7000); }
+    };
   });
 }
 
@@ -1446,6 +1545,12 @@ async function rerender() {
   return r;
 }
 $("vp-render").onclick = rerender;
+$("vp-make-pro").onclick = async () => {
+  if (!confirm("Make this video professional? Earful plans the cast, sets and props, makes a reference picture of each, redraws every shot from them and animates the key shots. This uses your picture and clip services (paid ones cost money).")) return;
+  await api(`/api/studio/${encodeURIComponent(VP.id)}/professional`, { method: "POST", json: { animate: "key" } });
+  toast("Making it professional… follow it in the sidebar.", 6000);
+  pollJobs();
+};
 $("vp-retry-drawn").onclick = async () => {
   await api(`/api/studio/${encodeURIComponent(VP.id)}/render`, { method: "POST", json: { retry_drawn: true } });
   toast("Asking for AI pictures again… follow it in the sidebar.");
