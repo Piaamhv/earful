@@ -1194,7 +1194,7 @@ async function openStudioNew() {
   showView("studio-new");
   const st = state.studio;
   $("sv-styles").innerHTML = "";
-  const order = ["storytelling", "presentation", "explainer", "toplist", "news", "quotes"];
+  const order = ["storytelling", "musicvideo", "presentation", "explainer", "toplist", "news", "quotes"];
   const ids = order.filter((k) => st.styles[k]).concat(Object.keys(st.styles).filter((k) => !order.includes(k)));
   SV.order = ids;
   for (const [id, s] of ids.map((k) => [k, st.styles[k]])) {
@@ -1216,14 +1216,27 @@ function openStudioChips() { document.querySelectorAll("#sv-styles .chip").forEa
 function applyStudioStyle() {
   const s = state.studio.styles[SV.style];
   const r = s.recommend;
+  const mv = SV.style === "musicvideo";
+  // A music video follows the song: no length slider, no narrator, no captions; the song is the soundtrack.
+  $("sv-seconds-row").classList.toggle("hidden", mv);
+  $("sv-lyrics-row").classList.toggle("hidden", !mv);
+  $("sv-captions-row").classList.toggle("hidden", mv);
+  $("sv-voice").closest(".row").classList.toggle("hidden", mv);
+  $("sv-music").disabled = mv;
+  $("sv-topic").placeholder = mv ? "Song title, and an idea for the video if you have one (optional)" : "How honeybees tell each other where the flowers are";
   setStudioFormat(r.format);
   $("sv-seconds").value = r.seconds; $("sv-seconds-out").textContent = fmtSecs(r.seconds);
   $("sv-look").value = r.look; $("sv-cuts").value = r.cuts; $("sv-music").value = r.music;
   $("sv-captions").checked = r.captions;
-  $("sv-song-row").classList.add("hidden");
+  $("sv-song-row").classList.toggle("hidden", !mv);
   if (!r.narration) $("sv-voice").value = "";
   else if (!$("sv-voice").value && SV.firstVoice) $("sv-voice").value = SV.firstVoice;
   const look = state.studio.looks[r.look], cuts = state.studio.cuts[r.cuts].split(" (")[0].toLowerCase();
+  if (mv) {
+    $("sv-style-note").innerHTML = `<b>${escapeHtml(s.label)}:</b> ${escapeHtml(s.desc)} Earful listens to the song first (length, tempo, quiet and loud parts), writes a short story idea and a shot list, makes one picture per musical phrase, and cuts on the beat. Set to ${escapeHtml(state.videoFormats[r.format].ratio)} · the whole song · ${escapeHtml(look.toLowerCase())} pictures. Add your song below.`;
+    $("sv-style-note").classList.remove("hidden");
+    return;
+  }
   $("sv-style-note").innerHTML = `<b>${escapeHtml(s.label)}:</b> ${escapeHtml(s.desc)} Set to ${escapeHtml(state.videoFormats[r.format].ratio)} · ${fmtSecs(r.seconds)} · ${escapeHtml(look.toLowerCase())} pictures · ${escapeHtml(cuts)} cuts · ${r.music === "off" ? "no music" : MUSIC_LABELS[r.music].toLowerCase() + " music"}${r.narration ? "" : " · no voice"}. Change anything you like.`;
   $("sv-style-note").classList.remove("hidden");
 }
@@ -1255,14 +1268,18 @@ $("sv-pictures").onchange = updateStudioHint;
 
 $("sv-create").onclick = async () => {
   const topic = $("sv-topic").value.trim();
-  if (!topic && !$("sv-notes").value.trim() && !$("sv-files").files.length) return toast("Tell Earful what the video is about.");
-  if ($("sv-music").value === "own" && !$("sv-song").files.length) return toast("Choose your song file, or pick a music mood.");
+  const mv = SV.style === "musicvideo";
+  if (mv && !$("sv-song").files.length) { $("sv-song").click(); return toast("A music video needs your song: choose the audio file."); }
+  if (!mv && !topic && !$("sv-notes").value.trim() && !$("sv-files").files.length) return toast("Tell Earful what the video is about.");
+  if (!mv && $("sv-music").value === "own" && !$("sv-song").files.length) return toast("Choose your song file, or pick a music mood.");
   const req = {
     topic, extra: $("sv-extra").value.trim(), style: SV.style, format: SV.format, seconds: +$("sv-seconds").value,
     look: $("sv-look").value, cuts: $("sv-cuts").value, pictures: $("sv-pictures").value, language: $("sv-language").value,
     voice: $("sv-voice").value, narration: !!$("sv-voice").value, music: $("sv-music").value, captions: $("sv-captions").checked,
     speed: 1.0, notes: $("sv-notes").value.trim(), urls: $("sv-urls").value.split("\n"),
+    lyrics: mv ? $("sv-lyrics").value.trim() : "",
   };
+  if (mv) Object.assign(req, { music: "own", voice: "", narration: false, captions: false });
   const fd = new FormData();
   fd.append("request", JSON.stringify(req));
   for (const f of $("sv-files").files) fd.append("files", f);
@@ -1308,14 +1325,54 @@ function renderStudioVideo() {
   $("vp-captions").checked = !!o.captions;
   voiceOptions(v.language || "English", o.voice).then(({ entries }) => fillSelect($("vp-voice"), entries, o.narration ? o.voice : ""));
   renderCostInto($("vp-cost"), v.costs || []);
+  const mv = v.style === "musicvideo";
+  document.querySelectorAll(".vp-not-mv").forEach((el) => el.classList.toggle("hidden", mv));
+  document.querySelectorAll(".vp-mv-only").forEach((el) => el.classList.toggle("hidden", !mv));
+  $("vp-titlecard").checked = o.title_card !== false;
+  renderVerify(v);
+  renderMusicInfo(v);
   renderScenes();
+}
+
+// What Earful checked in the finished file (size, streams, length; for music videos, the song's ending).
+function renderVerify(v) {
+  const box = $("vp-verify"), c = v.verify;
+  if (!c || !v.file) { box.classList.add("hidden"); return; }
+  const bits = [c.video, c.audio, c.duration ? fmtClock(c.duration) : ""].filter(Boolean).join(" · ");
+  const tail = c.tail_db !== undefined ? (Math.abs(c.tail_db) <= 3 ? " · song ending intact" : "") : "";
+  box.innerHTML = c.ok ? `✓ Checked: ${escapeHtml(bits)}${tail}` : `⚠ ${escapeHtml((c.notes || []).join(" "))} <span class="muted">(${escapeHtml(bits)})</span>`;
+  box.classList.toggle("bad", !c.ok);
+  box.classList.remove("hidden");
+}
+
+// A music video's plan: the song map (sections and energy) and the story idea.
+const ENERGY_COLORS = ["#5b7bb5", "#6c8fc7", "#8e7cc3", "#d27a9e", "#e8974f"];
+function renderMusicInfo(v) {
+  const box = $("vp-mv");
+  const m = v.song_map;
+  if (v.style !== "musicvideo" || !m) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  const dur = m.duration || 1;
+  const bar = (m.sections || []).map((s) => `<span class="mv-sec" style="flex:${(s.end - s.start).toFixed(2)};background:${ENERGY_COLORS[(s.energy || 3) - 1]}" title="${escapeHtml(`${fmtClock(s.start)}–${fmtClock(s.end)} · ${s.label} · energy ${s.energy}/5`)}"><b>${escapeHtml(s.label.split(" /")[0])}</b></span>`).join("");
+  const ticks = (v.spans || []).slice(1).map(([a]) => `<i style="left:${(a / dur * 100).toFixed(2)}%"></i>`).join("");
+  const t = v.treatment || {};
+  const tr = [["About", t.about], ["Changes", t.change], ["Recurring image", t.motif], ["Ending", t.ending]].filter(([, x]) => x)
+    .map(([k, x]) => `<div><span class="muted">${k}</span> ${escapeHtml(x)}</div>`).join("");
+  box.innerHTML = `<div class="group-title">Song map <span class="muted">measured from your song · section names are guesses</span></div>
+    <div class="mv-bar">${bar}<div class="mv-ticks">${ticks}</div></div>
+    <p class="footnote">${fmtClock(dur)} · about ${escapeHtml(String(m.bpm))} BPM${m.bpm_confidence < 0.5 ? " (unsure: could be half or double)" : ""} · ${(v.spans || []).length} pictures, one per musical phrase (the white marks) · cuts land on the beat. The song plays complete, from its first second to its last.</p>
+    ${tr ? `<div class="group-title">Story idea</div><div class="card mv-treatment">${tr}${v.bible ? `<div><span class="muted">Stays the same in every picture</span> ${escapeHtml(v.bible)}</div>` : ""}</div>` : ""}`;
+  box.classList.remove("hidden");
 }
 
 function renderScenes() {
   const box = $("vp-scenes");
   box.innerHTML = "";
   const layout = state.studio.styles[VP.style]?.layout;
+  const mv = VP.style === "musicvideo";
+  const secAt = (t) => (VP.song_map?.sections || []).find((s) => s.start <= t && t < s.end);
   VP.scenes.forEach((sc, i) => {
+    const span = mv && VP.spans ? VP.spans[i] : null;
+    const when = span ? `${fmtClock(span[0])}–${fmtClock(span[1])} · ${escapeHtml((secAt((span[0] + span[1]) / 2)?.label || "").split(" /")[0])}${sc.shot ? " · " + escapeHtml(sc.shot) : ""}` : "";
     const card = document.createElement("div");
     card.className = `scene fmt-${VP.options.format}`;
     card.innerHTML = `
@@ -1323,10 +1380,10 @@ function renderScenes() {
         <button class="secondary scene-newpic" data-act="pic">New picture</button><small class="muted scene-by">${escapeHtml(sc.image_by || "")}</small></div>
       <div class="scene-fields">
         <div class="scene-head"><span class="conn-n">${i + 1}</span>
-          <input data-f="heading" dir="auto" placeholder="${layout === "slides" ? "Slide title" : "On-screen heading (optional)"}" value="${escapeHtml(sc.heading || "")}">
+          ${mv ? `<span class="scene-when">${when}</span>` : `<input data-f="heading" dir="auto" placeholder="${layout === "slides" ? "Slide title" : "On-screen heading (optional)"}" value="${escapeHtml(sc.heading || "")}">`}
           <span class="conn-tools">${i > 0 ? `<button class="kb" data-act="up" title="Move up">↑</button>` : ""}<button class="kb danger" data-act="remove" title="Remove this scene">${trash}</button></span></div>
         ${layout === "slides" ? `<label>Key points <small class="muted">one per line</small><textarea data-f="bullets" dir="auto" rows="2">${escapeHtml((sc.bullets || []).join("\n"))}</textarea></label>` : ""}
-        <label>${layout === "quote" ? "Words on screen" : "Narration"}<textarea data-f="narration" dir="auto" rows="3">${escapeHtml(sc.narration || "")}</textarea></label>
+        <label>${mv ? "What happens <small class=\"muted\">a note for you; the picture idea below makes the picture</small>" : layout === "quote" ? "Words on screen" : "Narration"}<textarea data-f="narration" dir="auto" rows="${mv ? 1 : 3}">${escapeHtml(sc.narration || "")}</textarea></label>
         <label>Picture idea <small class="muted">in English works best</small><textarea data-f="image_prompt" rows="2">${escapeHtml(sc.image_prompt || "")}</textarea></label>
       </div>`;
     card.querySelectorAll("[data-f]").forEach((el) => (el.onchange = () => {
@@ -1367,11 +1424,12 @@ for (const [id, key] of [["vp-format", "format"], ["vp-look", "look"], ["vp-cuts
   $(id).onchange = () => saveStudio({ options: { [key]: $(id).value } }).then(renderStudioVideo);
 }
 $("vp-captions").onchange = () => saveStudio({ options: { captions: $("vp-captions").checked } });
+$("vp-titlecard").onchange = () => saveStudio({ options: { title_card: $("vp-titlecard").checked } });
 $("vp-voice").onchange = () => saveStudio({ options: { voice: $("vp-voice").value, narration: !!$("vp-voice").value } });
 $("vp-add-scene").onclick = async () => {
   VP.scenes.push({ narration: "", heading: "", bullets: [], image_prompt: VP.topic, emoji: "" });
   await saveStudio({ scenes: VP.scenes });
-  renderScenes();
+  renderStudioVideo();
   $("vp-scenes").lastElementChild?.querySelector('[data-f="narration"]')?.focus();
 };
 async function rerender() {

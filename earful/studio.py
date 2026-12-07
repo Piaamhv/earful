@@ -26,11 +26,15 @@ from pathlib import Path
 
 import numpy as np
 
-from . import costs, episodes, images, jobctl, music, video, voices
+from . import costs, episodes, images, jobctl, music, songmap, video, voices
 from .config import episodes_dir, load_settings
 
-SR = 24_000
+SR = 24_000      # narration files
+OUT_SR = 48_000  # the video's soundtrack: 48 kHz stereo
 FPS = 24
+# Export preset (from a tested 1080p music-video workflow): H.264 CRF 18, capped bitrate, AAC 48 kHz stereo.
+X264 = ["-c:v", "libx264", "-preset", "faster", "-crf", "18", "-maxrate", "12M", "-bufsize", "24M", "-profile:v", "high",
+        "-pix_fmt", "yuv420p"]
 
 STYLES = {
     "storytelling": {"label": "Storytelling", "desc": "A narrated story told in pictures, scene by scene.", "per_scene": 7, "layout": "story",
@@ -43,6 +47,10 @@ STYLES = {
                 "recommend": {"format": "reel", "seconds": 45, "music": "upbeat", "cuts": "fast", "look": "3d", "captions": True, "narration": True}},
     "news": {"label": "News brief", "desc": "A short news-style report with headlines.", "per_scene": 7, "layout": "news",
              "recommend": {"format": "square", "seconds": 45, "music": "news", "cuts": "fast", "look": "photo", "captions": True, "narration": True}},
+    "musicvideo": {"label": "Music video", "desc": "Your song from start to end, with a picture story that follows its parts and beats. No voice.",
+                   "per_scene": 9, "layout": "cinema",
+                   "recommend": {"format": "youtube", "seconds": 0, "music": "own", "cuts": "beat", "look": "cinematic", "captions": False,
+                                 "narration": False}},
     "quotes": {"label": "Quotes & ideas", "desc": "Big words over calm pictures, no voice. Great for reels.", "per_scene": 5, "layout": "quote",
                "recommend": {"format": "reel", "seconds": 30, "music": "ambient", "cuts": "fade", "look": "watercolor", "captions": False, "narration": False}},
 }
@@ -51,12 +59,13 @@ CUTS = {
     "fast": {"label": "Fast cuts (punchy)", "t": 0.0, "zoom": 0.16},
     "slide": {"label": "Slide (push to the next)", "t": 0.5, "zoom": 0.07},
     "fade": {"label": "Fade through black", "t": 0.9, "zoom": 0.08},
+    "beat": {"label": "On the beat (follows the music)", "t": 0.0, "zoom": 0.10},
 }
 def emoji_spot(layout: str, fmt: str) -> tuple[float, float]:
     """Where Earful's designer puts the scene's emoji, so it doesn't sit under the text."""
     wide = fmt == "youtube"
     return {"slides": (0.76, 0.48) if wide else (0.5, 0.24), "list": (0.5, 0.56), "quote": (0.5, 0.17),
-            "news": (0.5, 0.36), "explainer": (0.5, 0.45), "story": (0.5, 0.42)}.get(layout, (0.5, 0.42))
+            "news": (0.5, 0.36), "explainer": (0.5, 0.45), "story": (0.5, 0.42), "cinema": (0.5, 0.45)}.get(layout, (0.5, 0.42))
 
 
 REQUEST_SIZE = {"reel": (864, 1536), "youtube": (1536, 864), "square": (1088, 1088)}  # what we ask picture services for
@@ -95,9 +104,18 @@ def list_all() -> list[dict]:
             m = json.loads(f.read_text())
         except (OSError, json.JSONDecodeError):
             continue
-        out.append({k: m.get(k) for k in ("id", "title", "style", "options", "file", "thumb", "duration", "created", "needs_render")}
+        out.append({k: m.get(k) for k in ("id", "title", "style", "options", "file", "thumb", "duration", "created", "needs_render", "verify")}
                    | {"scenes": len(m.get("scenes", []))})
     return sorted(out, key=lambda m: m.get("created") or "", reverse=True)
+
+
+def public(meta: dict) -> dict:
+    """What the video page gets: the saved video, plus where each scene sits in time (music videos)."""
+    out = dict(meta)
+    if meta.get("style") == "musicvideo" and meta.get("song_map") and meta.get("scenes"):
+        out["spans"] = [[round(a, 2), round(b, 2)] for a, b in timeline(meta)]
+        out["song_map"] = {k: v for k, v in meta["song_map"].items() if k not in ("beats", "accents", "downbeats", "phrases")}
+    return out
 
 
 def delete(vid: str) -> None:
@@ -133,7 +151,9 @@ def storyboard(req: dict, source_text: str, progress) -> dict:
         "image_prompt: ALWAYS in English, a concrete visual description of one striking picture for that scene "
         "(subject, setting, composition, light, mood). Never ask for text, letters, logos or real people's faces. "
         "Keep the same main characters and setting described consistently across scenes.\n"
-        "emoji: one emoji that fits the scene. heading and bullets in the video's language."
+        "emoji: one emoji that fits the scene. heading and bullets in the video's language.\n"
+        'Also add "bible": ONE English paragraph (max 60 words) fixing what must stay the same in every picture: '
+        "recurring characters (age, hair, clothing), the main place, palette and light. It is added to every picture request."
     )
     user = (f"Topic: {req['topic']}\nStyle: {style['label']}: {style['desc']}\n"
             + (f"Extra instructions: {req['extra']}\n" if req.get("extra") else "")
@@ -148,7 +168,78 @@ def storyboard(req: dict, source_text: str, progress) -> dict:
                        "image": "", "image_by": "", "audio": "", "audio_text": "", "image_prompt_used": ""})
     if not scenes:
         raise RuntimeError("The AI writer didn't return any scenes. Try again, or try another AI writer.")
-    return {"title": str(data.get("title") or req["topic"])[:120], "scenes": scenes}
+    return {"title": str(data.get("title") or req["topic"])[:120], "scenes": scenes, "bible": str(data.get("bible") or "")[:500]}
+
+
+SHOT_TYPES = ("wide establishing", "medium", "close portrait", "detail of an object", "over-the-shoulder", "overhead", "low angle")
+
+
+def storyboard_music(req: dict, smap: dict, progress) -> dict:
+    """A music video's plan: a short treatment, a continuity bible and one picture per musical unit."""
+    from .llm import LLM
+
+    dur = smap["duration"]
+    n = max(4, min(40, round(dur / 9)))
+    units = songmap.group(smap["phrases"], n)
+    n = len(units)
+
+    def section_at(t):
+        return next((s for s in smap["sections"] if s["start"] <= t < s["end"]), smap["sections"][-1])
+
+    unit_lines = "\n".join(f"{i + 1}. {a:.1f}–{b:.1f} s · {section_at((a + b) / 2)['label']} · energy {section_at((a + b) / 2)['energy']}/5"
+                           for i, (a, b) in enumerate(units))
+    system = (
+        "You are a music-video director, cinematographer and editor. Plan a coherent, cinematic music video for the song. "
+        "Reply with JSON only, in this shape:\n"
+        '{"title": "...", "treatment": {"about": "who or what the video is about", "change": "what changes from beginning to end", '
+        '"motif": "one recurring image that ties the story to the music", "ending": "why the ending feels earned"}, '
+        '"bible": "...", "scenes": [{"action": "...", "shot": "...", "image_prompt": "..."}]}\n'
+        f"Write exactly {n} scenes, one per unit listed below, in order.\n"
+        "Use the music's structure as the arc: open with a strong image; verses introduce character and place; the first lift "
+        "makes the central feeling clear; later sections add new actions or points of view instead of repeating; a lift late "
+        "in the song deepens the story with a change of scale; a quiet bridge changes rhythm and leaves room for reflection; "
+        "the final lift and outro deliver the strongest image, then hold a calm ending. A repeated chorus may revisit the motif "
+        "but must show progression.\n"
+        "Keep it small and consistent: one or two recurring characters (or none, for atmosphere), a few places, one central idea. "
+        "Don't force a romance. Lyrics guide imagery but are not illustrated word by word; respect cultural details.\n"
+        '"bible": ONE English paragraph (max 70 words): the recurring characters (age, face, hair, exact clothing), the places, '
+        "palette, light and texture. It is added to every picture request, so it must be specific and never change.\n"
+        '"shot": vary it: ' + ", ".join(SHOT_TYPES) + ". Mix establishing views, medium action, portraits and meaningful details; "
+        "match energy (calm: wide and still; high energy: closer and more dynamic).\n"
+        '"action": one concrete, physically simple moment in the video\'s language (max 14 words). Avoid complex hand '
+        "interactions, crowds and fast motion.\n"
+        '"image_prompt": ALWAYS English: one still frame for that moment: subject, setting, composition and framing, light, '
+        "mood. Never text, letters, logos, watermarks or real people's faces. Don't repeat the bible; it is added for you."
+    )
+    user = (f"Song / idea: {req['topic']}\n" + (f"Direction: {req['extra']}\n" if req.get("extra") else "")
+            + (f"Lyrics (may be incomplete):\n{req['lyrics'][:6000]}\n" if req.get("lyrics") else "Lyrics: not given (treat as instrumental).\n")
+            + f"\nSong map (measured; section names are guesses):\n{songmap.describe(smap)}\n\nUnits (one scene each):\n{unit_lines}")
+    progress(0.06, "Writing the treatment and shot list…")
+    data = LLM(load_settings()).chat_json(system, user, max_tokens=7000)
+    raw = (data.get("scenes") or [])[:n]
+    if not raw:
+        raise RuntimeError("The AI writer didn't return a shot list. Try again, or try another AI writer.")
+    while len(raw) < n:  # too few: reuse the last idea rather than leave the song uncovered
+        raw.append(dict(raw[-1]))
+    scenes = []
+    for i, s in enumerate(raw):
+        shot = str(s.get("shot") or SHOT_TYPES[i % len(SHOT_TYPES)]).strip()
+        scenes.append({"id": uuid.uuid4().hex[:6], "narration": str(s.get("action") or "").strip(), "heading": "", "bullets": [],
+                       "shot": shot, "image_prompt": str(s.get("image_prompt") or req["topic"]).strip(), "emoji": "",
+                       "image": "", "image_by": "", "audio": "", "audio_text": "", "image_prompt_used": ""})
+    t = data.get("treatment") if isinstance(data.get("treatment"), dict) else {}
+    return {"title": str(data.get("title") or req["topic"])[:120], "scenes": scenes, "bible": str(data.get("bible") or "")[:600],
+            "treatment": {k: str(t.get(k) or "")[:300] for k in ("about", "change", "motif", "ending")}}
+
+
+def picture_prompt(meta: dict, sc: dict) -> str:
+    """What is sent to the picture service: the scene, its framing, and the continuity bible."""
+    parts = [sc["image_prompt"]]
+    if sc.get("shot"):
+        parts.append(f"{sc['shot']} shot")
+    if meta.get("bible"):
+        parts.append(f"Consistent world: {meta['bible']}")
+    return ". ".join(p.strip().rstrip(".") for p in parts if p)[:1100]
 
 
 # ---------------------------------------------------------------- 2-3. narration and pictures
@@ -181,9 +272,10 @@ def build_assets(meta: dict, progress, new_pictures: bool = False) -> None:
             progress(0.45 + 0.33 * i / n, f"Making the picture for scene {i + 1} of {n}…")
             name = f"scenes/{sc['id']}-{int(time.time() * 1000) % 100000}.jpg"
             seed = zlib.crc32((meta["id"] + sc["id"] + sc["image_prompt"]).encode()) % 1_000_000
-            _, by = images.generate(sc["image_prompt"], w, h, seed, opts["look"], folder / name, sc.get("emoji", ""),
+            _, by = images.generate(picture_prompt(meta, sc), w, h, seed, opts["look"], folder / name, sc.get("emoji", ""),
                                     designer_only=opts.get("pictures") == "designer",
-                                    emoji_at=emoji_spot(STYLES.get(meta["style"], STYLES["storytelling"])["layout"], opts["format"]))
+                                    emoji_at=emoji_spot(STYLES.get(meta["style"], STYLES["storytelling"])["layout"], opts["format"]),
+                                    palette_key=meta.get("bible") or meta.get("title", ""))
             old = sc.get("image")
             sc.update(image=name, image_by=by, image_prompt_used=sc["image_prompt"], image_look=opts["look"], image_format=opts["format"])
             if old and old != name:
@@ -198,13 +290,15 @@ def new_picture(vid: str, index: int, prompt: str | None = None) -> dict:
     if prompt:
         sc["image_prompt"] = prompt.strip()
     folder = root() / vid
+    (folder / "scenes").mkdir(parents=True, exist_ok=True)
     w, h = REQUEST_SIZE[meta["options"]["format"]]
     name = f"scenes/{sc['id']}-{int(time.time() * 1000) % 100000}.jpg"
     costs.begin()
     try:
-        _, by = images.generate(sc["image_prompt"], w, h, random.randint(0, 999_999), meta["options"]["look"], folder / name,
+        _, by = images.generate(picture_prompt(meta, sc), w, h, random.randint(0, 999_999), meta["options"]["look"], folder / name,
                                 sc.get("emoji", ""), designer_only=meta["options"].get("pictures") == "designer",
-                                emoji_at=emoji_spot(STYLES.get(meta["style"], STYLES["storytelling"])["layout"], meta["options"]["format"]))
+                                emoji_at=emoji_spot(STYLES.get(meta["style"], STYLES["storytelling"])["layout"], meta["options"]["format"]),
+                                    palette_key=meta.get("bible") or meta.get("title", ""))
     finally:
         items = costs.end()
     if sc.get("image"):
@@ -221,6 +315,8 @@ def new_picture(vid: str, index: int, prompt: str | None = None) -> dict:
 # ---------------------------------------------------------------- 4. timeline and sound
 def timeline(meta: dict) -> list[tuple[float, float]]:
     """(start, end) of each scene: the narration decides; without it, reading time."""
+    if meta.get("song_map") and meta.get("style") == "musicvideo":  # the song decides: one musical unit per scene
+        return songmap.group(meta["song_map"]["phrases"], len(meta["scenes"]))
     folder = root() / meta["id"]
     opts = meta["options"]
     out, t = [], 0.35
@@ -239,57 +335,109 @@ def timeline(meta: dict) -> list[tuple[float, float]]:
     return out
 
 
+def _limit(x: np.ndarray, ceiling: float = 0.89) -> np.ndarray:
+    """Soft limiter: leaves normal levels alone and rounds off only the loudest peaks (no global squash)."""
+    knee = ceiling * 0.8
+    y = x.copy()
+    over = np.abs(y) > knee
+    y[over] = np.sign(y[over]) * (knee + (ceiling - knee) * np.tanh((np.abs(y[over]) - knee) / (ceiling - knee)))
+    return y
+
+
+def _talk_regions(spans_audio: list[tuple[float, float]], bridge: float = 1.6) -> list[tuple[float, float]]:
+    """Narration stretches, with short gaps between scenes bridged, so the music doesn't bob up and down."""
+    out = []
+    for a, b in sorted(spans_audio):
+        if out and a - out[-1][1] < bridge:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
 def soundtrack(meta: dict, spans: list[tuple[float, float]], total: float, progress) -> Path:
+    """48 kHz stereo: narration (levelled, with click-free edges) over music that dips smoothly under it.
+    A music video's soundtrack is the supplied song itself, from its first sample to its last, untouched."""
     folder = root() / meta["id"]
     opts = meta["options"]
-    n_total = int(total * SR)
-    voice = np.zeros(n_total, np.float32)
-    if opts.get("narration", True):
+    sr = OUT_SR
+    n_total = int(round(total * sr))
+    ff = video.ffmpeg()
+    song_file = folder / meta["song"] if meta.get("song") else None
+    if meta.get("style") == "musicvideo" and song_file and song_file.is_file():
+        progress(0.80, "Preparing your song…")
+        x = songmap.decode(song_file, ff, sr, 2)[:n_total]
+        out = np.zeros((n_total, 2), np.float32)
+        out[: len(x)] = x
+        path = folder / "soundtrack.wav"
         import soundfile as sf
 
+        sf.write(path, out, sr, subtype="FLOAT")  # no level changes, no fades: the song as you gave it
+        return path
+
+    voice = np.zeros(n_total, np.float32)
+    talk = []
+    if opts.get("narration", True):
         for sc, (a, _) in zip(meta["scenes"], spans):
             if sc.get("audio") and (folder / sc["audio"]).is_file():
-                x, _ = sf.read(folder / sc["audio"], dtype="float32")
-                s = int(a * SR)
-                x = x[: max(0, n_total - s)]
-                voice[s: s + len(x)] += x
+                x = songmap.decode(folder / sc["audio"], ff, sr, 1)
+                if not len(x):
+                    continue
+                rms = float(np.sqrt(np.mean(x ** 2))) or 1.0
+                x = x * min(4.0, 0.14 / rms)  # every scene at the same speaking level (about -17 dBFS)
+                edge = min(len(x) // 4, int(0.012 * sr))  # 12 ms fades: no clicks where clips start and stop
+                if edge:
+                    x[:edge] *= np.linspace(0, 1, edge)
+                    x[-edge:] *= np.linspace(1, 0, edge)
+                s0 = int(a * sr)
+                x = x[: max(0, n_total - s0)]
+                voice[s0: s0 + len(x)] += x
+                talk.append((a, a + len(x) / sr))
     progress(0.80, "Adding the music…")
     mood = opts.get("music", "off")
     bed = None
-    if mood == "own" and meta.get("song") and (folder / meta["song"]).is_file():
-        raw = subprocess.run([video.ffmpeg(), "-v", "error", "-i", str(folder / meta["song"]), "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
-                             capture_output=True, check=True).stdout
-        song = np.frombuffer(raw, np.float32)
+    if mood == "own" and song_file and song_file.is_file():
+        song = songmap.decode(song_file, ff, sr, 1)
         if len(song):
-            reps = int(math.ceil(n_total / len(song)))
-            bed = np.tile(song, reps)[:n_total].copy()
-            peak = np.abs(bed).max() or 1
-            bed *= 0.9 / peak
+            if len(song) >= n_total:
+                bed = song[:n_total].copy()
+            else:  # shorter than the video: repeat with a 2 s crossfade instead of a hard jump
+                xf = min(int(2 * sr), len(song) // 3)
+                bed = song.copy()
+                while len(bed) < n_total:
+                    ramp = np.linspace(0, 1, xf, dtype=np.float32)
+                    bed[-xf:] = bed[-xf:] * (1 - ramp) + song[:xf] * ramp
+                    bed = np.concatenate([bed, song[xf:]])
+                bed = bed[:n_total]
+            bed *= 0.2 / (float(np.sqrt(np.mean(bed ** 2))) or 1.0)
     elif mood not in ("off", "own", ""):
-        bed = music.render(total, mood, SR, zlib.crc32(meta["id"].encode()) % 10_000)[:n_total]
+        bed = music.render(total, mood, sr, zlib.crc32(meta["id"].encode()) % 10_000)[:n_total]
         if len(bed) < n_total:
             bed = np.pad(bed, (0, n_total - len(bed)))
-    out = voice.copy()
+    out = voice
     if bed is not None:
-        hop = int(0.05 * SR)
-        frames = n_total // hop + 1
-        padded = np.pad(np.abs(voice), (0, frames * hop - n_total))
-        active = (padded.reshape(frames, hop).max(axis=1) > 0.03).astype(np.float32)
-        active = music._smooth(active, attack=0.6, release=0.1)
-        vad = np.interp(np.arange(n_total), np.arange(frames) * hop, active).astype(np.float32)
-        talk, alone = 10 ** (-19 / 20), 10 ** (-7 / 20)
-        gain = alone + (talk - alone) * vad if opts.get("narration", True) else np.full(n_total, alone, np.float32)
-        fade = min(n_total, int(0.8 * SR))
+        under = 10 ** (-22 / 20)  # music well under the voice (about 20 dB)…
+        alone = 10 ** ((-9 if talk else -5) / 20)  # …fuller between lines, and full on its own in videos without a voice
+        gain = np.full(n_total, alone, np.float32)
+        ramp_down, ramp_up = int(0.35 * sr), int(0.9 * sr)
+        for a, b in _talk_regions(talk):
+            i_a, i_b = min(n_total, int(a * sr)), min(n_total, int(b * sr))
+            d0 = max(0, i_a - ramp_down)  # dip just before the voice starts…
+            gain[d0:i_a] = np.minimum(gain[d0:i_a], np.linspace(alone, under, i_a - d0, dtype=np.float32))
+            gain[i_a:i_b] = under  # …stay down while it talks (short pauses included)…
+            u1 = min(n_total, i_b + ramp_up)  # …and come back up gently after
+            gain[i_b:u1] = np.minimum(gain[i_b:u1], np.linspace(under, alone, ramp_up, dtype=np.float32)[: u1 - i_b])
+        fade = min(n_total, int(1.0 * sr))
         gain[:fade] *= np.linspace(0, 1, fade)
-        tail = min(n_total, int(2.0 * SR))
+        tail = min(n_total, int(2.5 * sr))
         gain[-tail:] *= np.linspace(1, 0, tail)
-        out += bed * gain
-    peak = float(np.abs(out).max() or 1.0)
-    out *= min(1.0, 0.89 / peak) if peak > 0.89 else 1.0
+        out = voice + bed * gain
+    out = _limit(out)
+    stereo = np.stack([out, out], axis=1)
     path = folder / "soundtrack.wav"
     import soundfile as sf
 
-    sf.write(path, out.astype(np.float32), SR)
+    sf.write(path, stereo.astype(np.float32), sr, subtype="FLOAT")
     return path
 
 
@@ -494,7 +642,254 @@ def blend_into(frame: np.ndarray, layer: np.ndarray, alpha: float = 1.0, region=
         frame[y0:y1, x0:x1] = (f * (1 - af) + (pre.astype(np.float32) / np.maximum(a, 1)) * af).astype(np.uint8)
 
 
+def verify(path: Path, expected: float, size: tuple[int, int], song: Path | None = None) -> dict:
+    """Check the finished file: both streams there, the right size and length, and (music videos) the song's ending."""
+    import re
+
+    err = subprocess.run([video.ffmpeg(), "-hide_banner", "-i", str(path)], capture_output=True, text=True).stderr
+    out = {"checked": datetime.now().isoformat(timespec="seconds"), "notes": []}
+    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err)
+    out["duration"] = round(int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]), 2) if m else 0.0
+    v = re.search(r"Video: (\w+).*?(\d{3,5})x(\d{3,5}).*?([\d.]+) fps", err)
+    a = re.search(r"Audio: (\w+).*?(\d+) Hz, (\w+)", err)
+    out["video"] = f"{v[1]} {v[2]}×{v[3]} {v[4]} fps" if v else ""
+    out["audio"] = f"{a[1]} {int(a[2]) // 1000} kHz {a[3]}" if a else ""
+    ok = bool(v and a)
+    if not v:
+        out["notes"].append("No video stream found.")
+    if not a:
+        out["notes"].append("No audio stream found.")
+    if v and (int(v[2]), int(v[3])) != tuple(size):
+        ok = False
+        out["notes"].append(f"Size is {v[2]}×{v[3]}, expected {size[0]}×{size[1]}.")
+    if abs(out["duration"] - expected) > 0.25:
+        ok = False
+        out["notes"].append(f"Length is {out['duration']:.2f} s, expected {expected:.2f} s.")
+    if song is not None and a:
+        try:  # is the song's real ending in the video? compare the last 3 seconds' loudness
+            mine = songmap.decode(path, video.ffmpeg(), 16000, 1)[-48000:]
+            orig = songmap.decode(song, video.ffmpeg(), 16000, 1)[-48000:]
+            r1, r2 = float(np.sqrt(np.mean(mine ** 2)) + 1e-9), float(np.sqrt(np.mean(orig ** 2)) + 1e-9)
+            out["tail_db"] = round(20 * math.log10(r1 / r2), 1)
+            if abs(out["tail_db"]) > 3:
+                ok = False
+                out["notes"].append(f"The ending sounds different from the song ({out['tail_db']:+.1f} dB).")
+        except Exception as exc:
+            out["notes"].append(f"Couldn't compare the ending: {exc.__class__.__name__}.")
+    out["ok"] = ok
+    return out
+
+
+def write_manifest(meta: dict, spans, shots: list[dict]) -> None:
+    """A production record next to the video: what was planned, sent, made and checked, to reproduce or repair it later."""
+    folder = root() / meta["id"]
+    w, h = video.FORMATS[meta["options"]["format"]]["size"]
+    rw, rh = REQUEST_SIZE[meta["options"]["format"]]
+    man = {
+        "video": meta.get("file"), "title": meta.get("title"), "style": meta.get("style"), "made": meta.get("rendered"),
+        "export": {"size": f"{w}x{h}", "fps": FPS, "video": "H.264 CRF 18, max 12 Mb/s", "audio": f"AAC {OUT_SR // 1000} kHz stereo",
+                   "pictures": f"requested at {rw}x{rh}; shown at {w}x{h}" + (" with crops up to 1.6x, so close-ups are enlarged" if shots else "")},
+        "audio_policy": ("the supplied song, complete from 0 s to its end, unchanged (no fades, no added sound)"
+                         if meta.get("style") == "musicvideo" else f"narration + music ({meta['options'].get('music')})"),
+        "treatment": meta.get("treatment"), "bible": meta.get("bible"),
+        "song_map": {k: meta["song_map"][k] for k in ("duration", "bpm", "bpm_confidence", "sections", "probe")} if meta.get("song_map") else None,
+        "scenes": [{"n": i + 1, "start": round(a, 2), "end": round(b, 2), "action_or_narration": sc.get("narration"), "shot": sc.get("shot", ""),
+                    "prompt_sent": picture_prompt(meta, sc), "picture": sc.get("image"), "made_by": sc.get("image_by")}
+                   for i, (sc, (a, b)) in enumerate(zip(meta["scenes"], spans))],
+        "shots": shots, "verify": meta.get("verify"),
+    }
+    (folder / "manifest.json").write_text(json.dumps(man, indent=2, ensure_ascii=False))
+
+
+def _focus(img) -> tuple[float, float]:
+    """The most detailed part of a picture (for close-ups): edge energy, blurred, gently pulled to the centre."""
+    from PIL import ImageFilter
+
+    small = img.convert("L").resize((64, max(8, int(64 * img.height / img.width))))
+    g = np.asarray(small.filter(ImageFilter.FIND_EDGES).filter(ImageFilter.GaussianBlur(4)), np.float32)
+    hh, ww = g.shape
+    yy, xx = np.mgrid[0:hh, 0:ww]
+    g *= np.exp(-(((xx / ww - 0.5) / 0.35) ** 2 + ((yy / hh - 0.5) / 0.35) ** 2))
+    y, x = np.unravel_index(int(np.argmax(g)), g.shape)
+    return float(np.clip(x / ww, 0.3, 0.7)), float(np.clip(y / hh, 0.3, 0.7))
+
+
+FRAMINGS = {  # zoom and centre over the shot (p from 0 to 1); f = the picture's focus point
+    "wide": lambda p, f, d: (1.0 + 0.06 * p, (0.5, 0.5)),
+    "push": lambda p, f, d: (1.08 + 0.22 * p, (0.5 + (f[0] - 0.5) * p, 0.5 + (f[1] - 0.5) * p)),
+    "detail": lambda p, f, d: (1.5 + 0.06 * p, f),
+    "pan": lambda p, f, d: (1.3, (0.5 + d[0] * 0.12 * (2 * p - 1), 0.5 + d[1] * 0.12 * (2 * p - 1))),
+    "pullout": lambda p, f, d: (1.38 - 0.32 * p, (f[0] + (0.5 - f[0]) * p, f[1] + (0.5 - f[1]) * p)),
+}
+ORDERS = (("wide", "push", "detail", "pan"), ("push", "pan", "wide", "detail"), ("pullout", "detail", "pan", "wide"))
+
+
+def plan_shots(meta: dict, spans) -> list[dict]:
+    """Cut each scene (one picture) into 1-4 shots with different framing, cut on the music's accents."""
+    smap = meta["song_map"]
+    beats, accents = np.array(smap["beats"] or [0.0]), np.array(smap["accents"] or [0.0])
+
+    def energy(t):
+        return next((sct["energy"] for sct in smap["sections"] if sct["start"] <= t < sct["end"]), 3)
+
+    def snap(t, lo, hi):
+        for grid, tol in ((accents, 0.5), (beats, 0.4)):
+            if len(grid):
+                c = float(grid[np.argmin(np.abs(grid - t))])
+                if abs(c - t) <= tol and lo + 1.0 < c < hi - 1.0:
+                    return c
+        return t
+
+    shots = []
+    for i, (sc, (a, b)) in enumerate(zip(meta["scenes"], spans)):
+        e = energy((a + b) / 2)
+        length = {5: 2.4, 4: 3.2, 3: 4.6, 2: 6.5, 1: 8.5}.get(e, 4.6)
+        k = int(max(1, min(4, round((b - a) / length))))
+        cuts = [a] + [snap(a + j * (b - a) / k, a, b) for j in range(1, k)] + [b]
+        order = ORDERS[i % len(ORDERS)]
+        kind = (sc.get("shot") or "").lower()
+        if any(x in kind for x in ("portrait", "detail", "close")):
+            order = ("detail",) + tuple(o for o in order if o != "detail")
+        elif "wide" in kind or "establish" in kind:
+            order = ("wide",) + tuple(o for o in order if o != "wide")
+        rng = random.Random(zlib.crc32(sc["id"].encode()))
+        for j in range(k):
+            boundary = "scene" if j == 0 else "shot"
+            if boundary == "scene":
+                trans = 0.0 if (i == 0 or e >= 4) else min(1.0, 0.3 + 0.15 * (4 - e))
+            else:
+                trans = 0.0 if e >= 3 else 0.4
+            shots.append({"scene": i, "start": round(cuts[j], 3), "end": round(cuts[j + 1], 3), "framing": order[j % len(order)],
+                          "energy": e, "dissolve_in": round(trans, 2), "dir": (rng.choice((-1, 1)), rng.choice((-1, 0, 1)) * 0.5)})
+    return shots
+
+
+def render_music(meta: dict, progress) -> dict:
+    """A song-led video: the whole song as the soundtrack, pictures cut and framed to its sections and accents."""
+    from PIL import Image, ImageDraw
+
+    folder = root() / meta["id"]
+    opts = meta["options"]
+    w, h = video.FORMATS[opts["format"]]["size"]
+    smap = meta["song_map"]
+    total = float(smap["duration"])
+    spans = timeline(meta)
+    sound = soundtrack(meta, spans, total, progress)
+    progress(0.82, "Planning the cuts on the music…")
+    shots = plan_shots(meta, spans)
+    pics, focus = [], []
+    for sc in meta["scenes"]:
+        try:
+            img = Image.open(folder / sc["image"]).convert("RGB")
+        except Exception:
+            img = Image.open(images.designer(*REQUEST_SIZE[opts["format"]], sc["image_prompt"], opts["look"],
+                                             folder / "scenes" / f"{sc['id']}-fallback.jpg"))
+        # crop to the frame's shape (no enlargement yet: each frame is cut straight from the original pixels)
+        ar = w / h
+        if img.width / img.height > ar:
+            nw = int(img.height * ar)
+            img = img.crop(((img.width - nw) // 2, 0, (img.width - nw) // 2 + nw, img.height))
+        else:
+            nh = int(img.width / ar)
+            img = img.crop((0, (img.height - nh) // 2, img.width, (img.height - nh) // 2 + nh))
+        pics.append(img)
+        focus.append(_focus(img))
+    accents = np.array([t for t in smap["accents"]
+                        if next((sct["energy"] for sct in smap["sections"] if sct["start"] <= t < sct["end"]), 0) >= 4])
+
+    def picture(si: int, t: float) -> np.ndarray:
+        sh = shots[si]
+        img = pics[sh["scene"]]
+        p = _ease(min(1.0, max(0.0, (t - sh["start"]) / max(0.1, sh["end"] - sh["start"]))))
+        z, (cx, cy) = FRAMINGS[sh["framing"]](p, focus[sh["scene"]], sh["dir"])
+        if len(accents):  # a small push on strong beats in the loud parts
+            i = int(np.searchsorted(accents, t, side="right")) - 1
+            if i >= 0 and 0 <= t - accents[i] < 0.3:
+                z *= 1 + 0.018 * math.exp(-(t - accents[i]) / 0.09)
+        bw, bh = img.width / z, img.height / z
+        cx = min(max(cx * img.width, bw / 2), img.width - bw / 2)
+        cy = min(max(cy * img.height, bh / 2), img.height - bh / 2)
+        box = (cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2)
+        return np.asarray(img.resize((w, h), Image.BILINEAR, box=box))
+
+    title_layer = None
+    if opts.get("title_card", True) and meta.get("title"):
+        def tfn(img):
+            m = int(min(w, h) * 0.06)
+            sz = int(min(w, h) * 0.045)
+            img.alpha_composite(Image.fromarray(_shade((w, h), "bottom", 0.45)))
+            video.draw_text_block(img, meta["title"], (m, int(h * 0.80), int(w * 0.8), h - m), sz, 2, align="start")
+        title_layer = _text_layer((w, h), tfn)
+
+    n_frames = int(math.ceil(total * FPS))
+    name = f"video-{datetime.now().strftime('%Y%m%d-%H%M%S')}.mp4"
+    path = folder / name
+    cmd = [video.ffmpeg(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
+           "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0", "-t", f"{total:.3f}", *X264,
+           "-c:a", "aac", "-b:a", "384k", "-ar", str(OUT_SR), "-ac", "2", "-movflags", "+faststart", str(path)]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    started = time.time()
+    loudest = max(range(len(shots)), key=lambda k: (shots[k]["energy"], -k))
+    thumb_t = (shots[loudest]["start"] + shots[loudest]["end"]) / 2
+    thumb = None
+    try:
+        k = 0
+        for f in range(n_frames):
+            t = f / FPS
+            if f % 12 == 0:
+                jobctl.check()
+                left = (time.time() - started) / max(1, f) * (n_frames - f)
+                progress(0.84 + 0.14 * f / n_frames, f"Rendering… {int(f / n_frames * 100)}%"
+                         + (f" (about {int(left // 60)} min {int(left % 60)} s left)" if f > 48 else ""))
+            while k + 1 < len(shots) and t >= shots[k + 1]["start"]:
+                k += 1
+            frame = picture(k, t)
+            # a dissolve is centred on the cut: the outgoing shot keeps moving into the incoming one
+            nxt = k + 1 if k + 1 < len(shots) else None
+            if nxt is not None and shots[nxt]["dissolve_in"] > 0 and t >= shots[nxt]["start"] - shots[nxt]["dissolve_in"] / 2:
+                d = shots[nxt]["dissolve_in"]
+                q = _ease((t - (shots[nxt]["start"] - d / 2)) / d)
+                frame = (frame * (1 - q) + picture(nxt, t) * q).astype(np.uint8)
+            elif k > 0 and shots[k]["dissolve_in"] > 0 and t < shots[k]["start"] + shots[k]["dissolve_in"] / 2:
+                d = shots[k]["dissolve_in"]
+                q = _ease((t - (shots[k]["start"] - d / 2)) / d)
+                frame = (picture(k - 1, t) * (1 - q) + frame * q).astype(np.uint8)
+            else:
+                frame = frame.copy()
+            if title_layer is not None and 0.6 <= t < 4.6:
+                blend_into(frame, title_layer, min(1.0, (t - 0.6) / 0.6, (4.6 - t) / 0.6))
+            fade = min(1.0, t / 0.6, (total - t) / 1.6)  # in from black; out to black over the song's last moments
+            if fade < 1.0:
+                frame = (frame * max(0.0, fade)).astype(np.uint8)
+            if thumb is None and t >= thumb_t:
+                thumb = frame.copy()
+            proc.stdin.write(np.ascontiguousarray(frame).tobytes())
+        proc.stdin.close()
+        err = proc.stderr.read().decode(errors="replace")
+        if proc.wait() != 0:
+            raise RuntimeError(f"ffmpeg couldn't make the video: {err[-400:]}")
+    except BaseException:
+        proc.kill()
+        path.unlink(missing_ok=True)
+        raise
+    _PREP.clear()
+    if thumb is not None:
+        Image.fromarray(thumb).resize((w // 3, h // 3)).save(folder / "thumb.jpg", quality=85)
+    old = meta.get("file")
+    if old and old != name:
+        (folder / old).unlink(missing_ok=True)
+    meta.update(file=name, thumb="thumb.jpg", duration=round(total, 1), needs_render=False,
+                rendered=datetime.now().isoformat(timespec="seconds"))
+    progress(0.99, "Checking the finished video…")
+    meta["verify"] = verify(path, total, (w, h), folder / meta["song"])
+    meta["shots"] = len(shots)
+    write_manifest(meta, spans, shots)
+    return meta
+
+
 def render(meta: dict, progress) -> dict:
+    if meta.get("style") == "musicvideo" and meta.get("song_map"):
+        return render_music(meta, progress)
     from PIL import Image
 
     folder = root() / meta["id"]
@@ -525,8 +920,8 @@ def render(meta: dict, progress) -> dict:
     name = f"video-{datetime.now().strftime('%Y%m%d-%H%M%S')}.mp4"
     path = folder / name
     cmd = [video.ffmpeg(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS), "-i", "-",
-           "-i", str(sound), "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(path)]
+           "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0", "-t", f"{n_frames / FPS:.3f}", *X264,
+           "-c:a", "aac", "-b:a", "256k", "-ar", str(OUT_SR), "-ac", "2", "-movflags", "+faststart", str(path)]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     cap_i, cap_cur, cap_cache = 0, None, {}
     started = time.time()
@@ -607,6 +1002,8 @@ def render(meta: dict, progress) -> dict:
         (folder / old).unlink(missing_ok=True)
     meta.update(file=name, thumb="thumb.jpg", duration=round(total, 1), needs_render=False,
                 rendered=datetime.now().isoformat(timespec="seconds"))
+    meta["verify"] = verify(path, total, (w, h))
+    write_manifest(meta, spans, [])
     return meta
 
 
@@ -664,7 +1061,16 @@ def _run(job_id: str, req: dict, source_text: str, vid: str | None, new_pictures
                 song = Path(req["song_path"])
                 shutil.move(str(song), root() / meta["id"] / f"song{song.suffix}")
                 meta["song"] = f"song{song.suffix}"
-            meta.update(storyboard(dict(req, style=meta["style"]), source_text, progress))
+            if meta["style"] == "musicvideo":
+                if not meta.get("song"):
+                    raise RuntimeError("A music video needs your song.")
+                progress(0.02, "Listening to the song: length, tempo, sections…")
+                meta["song_map"] = songmap.song_map(root() / meta["id"] / meta["song"], video.ffmpeg())
+                meta["lyrics"] = (req.get("lyrics") or "")[:8000]
+                meta["options"].update(narration=False, captions=False, music="own", seconds=round(meta["song_map"]["duration"]))
+                meta.update(storyboard_music(req, meta["song_map"], progress))
+            else:
+                meta.update(storyboard(dict(req, style=meta["style"]), source_text, progress))
             save(meta)
             job["video_id"] = meta["id"]
         build_assets(meta, progress, new_pictures)
@@ -699,6 +1105,8 @@ def update(vid: str, data: dict) -> dict:
     meta = load(vid)
     if "title" in data:
         meta["title"] = str(data["title"])[:120]
+    if "bible" in data:
+        meta["bible"] = str(data["bible"] or "")[:600]
     if isinstance(data.get("scenes"), list):
         old = {s["id"]: s for s in meta["scenes"]}
         scenes = []
@@ -721,9 +1129,11 @@ def update(vid: str, data: dict) -> dict:
         meta["scenes"] = scenes
     if isinstance(data.get("options"), dict):
         o = data["options"]
-        for k in ("format", "music", "cuts", "look", "captions", "narration", "voice", "speed", "pictures"):
+        for k in ("format", "music", "cuts", "look", "captions", "narration", "voice", "speed", "pictures", "title_card"):
             if k in o:
                 meta["options"][k] = o[k]
+        if meta.get("style") == "musicvideo":  # the song stays the soundtrack, untouched
+            meta["options"].update(music="own", narration=False)
         meta["options"]["narration"] = bool(meta["options"].get("narration")) and bool(meta["options"].get("voice"))
     meta["needs_render"] = True
     save(meta)

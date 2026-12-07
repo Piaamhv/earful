@@ -266,10 +266,13 @@ def studio_create():
             return jsonify(error=f"Couldn't open {url}: {exc}"), 400
     if req.get("notes"):
         sources.append(("Pasted notes", req["notes"]))
-    if not req.get("topic") and not sources:
-        return jsonify(error="Tell Earful what the video is about, or add some material."), 400
-    req["topic"] = req.get("topic") or "the material provided"
     song = request.files.get("song")
+    music_video = req.get("style") == "musicvideo"
+    if music_video and not (song and song.filename):
+        return jsonify(error="A music video needs your song: add the audio file under Sound."), 400
+    if not req.get("topic") and not sources and not music_video:
+        return jsonify(error="Tell Earful what the video is about, or add some material."), 400
+    req["topic"] = req.get("topic") or (Path(song.filename).stem if music_video else "the material provided")
     if song and song.filename:
         suffix = Path(song.filename).suffix.lower()[:6] or ".mp3"
         tmp = Path(tempfile.mkstemp(suffix=suffix)[1])
@@ -288,14 +291,14 @@ def studio_get(vid):
     meta = studio.load(vid)
     if not meta:
         abort(404)
-    return jsonify(meta)
+    return jsonify(studio.public(meta))
 
 
 @app.post("/api/studio/<vid>")
 def studio_update(vid):
     if not studio.load(vid):
         abort(404)
-    return jsonify(studio.update(vid, request.get_json(force=True) or {}))
+    return jsonify(studio.public(studio.update(vid, request.get_json(force=True) or {})))
 
 
 @app.post("/api/studio/<vid>/render")
@@ -312,7 +315,7 @@ def studio_picture(vid, index):
     if not meta or not 0 <= index < len(meta["scenes"]):
         abort(404)
     try:
-        return jsonify(studio.new_picture(vid, index, (request.get_json(silent=True) or {}).get("prompt")))
+        return jsonify(studio.public(studio.new_picture(vid, index, (request.get_json(silent=True) or {}).get("prompt"))))
     except Exception as exc:
         return jsonify(error=str(exc)), 400
 

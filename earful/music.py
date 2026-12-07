@@ -113,10 +113,12 @@ def pad(kind: str, freq: float, length: int, sr: int) -> np.ndarray:
     t = np.arange(length) / sr
     sig = np.zeros(length, dtype=np.float32)
     if kind == "strings":  # bowed: many detuned saw-ish voices, slow swell, gentle vibrato
-        vib = 1 + 0.003 * np.sin(2 * np.pi * 5.2 * t)
+        # Vibrato as a proper phase integral: the old "t * (1 + depth·sin)" made the pitch wobble grow
+        # with time, so long notes smeared into a noisy warble.
+        warped = t - 0.003 / (2 * np.pi * 5.2) * (np.cos(2 * np.pi * 5.2 * t) - 1)
         for d in (0.996, 1.0, 1.004):
             for h, amp in ((1, 1.0), (2, 0.45), (3, 0.25), (4, 0.12), (5, 0.07)):
-                sig += amp * np.sin(2 * np.pi * freq * d * h * t * vib)
+                sig += amp * np.sin(2 * np.pi * freq * d * h * warped)
         return (sig * _env(length, sr, 1.8, 2.0) * 0.18).astype(np.float32)
     if kind == "organ":  # bright and bouncy: drawbar-style harmonics
         for h, amp in ((1, 1.0), (2, 0.6), (3, 0.3), (4, 0.25), (6, 0.1)):
@@ -178,7 +180,11 @@ def kick(sr: int, deep: bool = False) -> np.ndarray:
 def noise_hit(sr: int, rng, length: float, decay: float, bright: bool = True) -> np.ndarray:
     n = int(length * sr)
     noise = rng.standard_normal(n + 1).astype(np.float32)
-    noise = np.diff(noise) if bright else (noise[1:] + noise[:-1]) / 2
+    if bright:  # hats and shakers: bright but not fizzy (the plain difference hissed up to the top)
+        noise = np.diff(noise)
+        noise = np.convolve(noise, np.array([0.25, 0.5, 0.25], np.float32), mode="same")
+    else:
+        noise = (noise[1:] + noise[:-1]) / 2
     return noise * np.exp(-np.arange(n) / sr * decay).astype(np.float32)
 
 
@@ -319,10 +325,10 @@ def render(seconds: float, mood: str, sr: int, seed: int = 7) -> np.ndarray:
     out += drums
     if cfg.get("vinyl"):  # lo-fi: soft hiss and the odd crackle
         hiss = rng.standard_normal(n).astype(np.float32)
-        hiss = np.convolve(hiss, np.ones(8, dtype=np.float32) / 8, mode="same") * 0.012
+        hiss = np.convolve(hiss, np.ones(16, dtype=np.float32) / 16, mode="same") * 0.005
         pops = np.zeros(n, dtype=np.float32)
-        idx = rng.integers(0, n, size=max(1, int(seconds * 3)))
-        pops[idx] = rng.uniform(0.05, 0.25, size=len(idx)).astype(np.float32) * rng.choice([-1, 1], size=len(idx))
+        idx = rng.integers(0, n, size=max(1, int(seconds * 0.8)))
+        pops[idx] = rng.uniform(0.03, 0.10, size=len(idx)).astype(np.float32) * rng.choice([-1, 1], size=len(idx))
         out += hiss + np.convolve(pops, np.exp(-np.arange(40) / 6).astype(np.float32), mode="same")
     rms = float(np.sqrt(np.mean(out**2))) or 1.0
     return (out * (0.2 / rms)).astype(np.float32)

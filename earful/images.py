@@ -52,6 +52,7 @@ def _save(data: bytes, out: Path) -> Path:
     from PIL import Image
 
     img = Image.open(io.BytesIO(data)).convert("RGB")
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     img.save(out, quality=92)
     return out
 
@@ -149,13 +150,13 @@ def palette_for(text: str, look: str) -> list[tuple[int, int, int]]:
             ((0, 0.18, 0.6), (0.06, 0.38, 0.75), (0.45, 0.5, 0.7), (0.12, 0.62, 0.85))]
 
 
-def designer(w: int, h: int, seed_text: str, look: str, out: Path, emoji: str = "", emoji_at=(0.5, 0.40)) -> Path:
+def designer(w: int, h: int, seed_text: str, look: str, out: Path, emoji: str = "", emoji_at=(0.5, 0.40), palette_key: str = "") -> Path:
     """Abstract artwork: a colour field with soft light, waves or shapes, film grain, and an optional big emoji."""
     import numpy as np
     from PIL import Image, ImageDraw, ImageFilter
 
     rng = random.Random(zlib.crc32(seed_text.encode()))
-    pal = palette_for(seed_text, look)
+    pal = palette_for(palette_key or seed_text, look)  # one palette_key for a whole video keeps its colours consistent
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     ang = rng.random() * math.pi
     t = ((xx / w) * math.cos(ang) + (yy / h) * math.sin(ang))
@@ -242,13 +243,14 @@ def _draw_emoji(img, emoji: str, s: int, at=(0.5, 0.40)) -> None:
 
 # ---------------------------------------------------------------- one picture, with backups
 def generate(prompt: str, w: int, h: int, seed: int, look: str, out: Path, emoji: str = "",
-             only: dict | None = None, designer_only: bool = False, emoji_at=(0.5, 0.40)) -> tuple[Path, str]:
+             only: dict | None = None, designer_only: bool = False, emoji_at=(0.5, 0.40),
+             palette_key: str = "") -> tuple[Path, str]:
     """Make one picture. Returns (path, which service made it)."""
     look_prompt = LOOKS.get(look, LOOKS["cinematic"])["prompt"]
     full = f"{prompt.strip().rstrip('.')}. {look_prompt}. {NO_TEXT}"
     if designer_only:
         costs.image("designer", "Earful's own designer", "")
-        return designer(w, h, prompt, look, out, emoji, emoji_at), "Earful's own designer"
+        return designer(w, h, prompt, look, out, emoji, emoji_at, palette_key), "Earful's own designer"
     services = [only] if only else [v for v in image_services(load_settings()) if usable_image(v)]
     if not services:  # nothing set up: free Pollinations, no key
         services = [{"id": "free", "service": "pollinations", "model": "flux", "account": "", "key": ""}]
@@ -276,4 +278,4 @@ def generate(prompt: str, w: int, h: int, seed: int, look: str, out: Path, emoji
         raise ServiceError("; ".join(errors))
     jobctl.status("· no picture service worked, Earful is drawing this one itself…")
     costs.image("designer", "Earful's own designer", "")
-    return designer(w, h, prompt, look, out, emoji, emoji_at), "Earful's own designer"
+    return designer(w, h, prompt, look, out, emoji, emoji_at, palette_key), "Earful's own designer"

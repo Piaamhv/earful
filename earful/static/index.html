@@ -157,7 +157,7 @@
           <div class="row between"><span>Format</span>
             <div class="segmented" id="sv-format"><button data-v="reel">Reel 9:16</button><button data-v="youtube">YouTube 16:9</button><button data-v="square">Square 1:1</button></div>
           </div>
-          <div class="row between"><span>Length</span><span class="slider-wrap"><input type="range" id="sv-seconds" min="15" max="300" step="5" value="60"><output id="sv-seconds-out">60 s</output></span></div>
+          <div class="row between" id="sv-seconds-row"><span>Length</span><span class="slider-wrap"><input type="range" id="sv-seconds" min="15" max="300" step="5" value="60"><output id="sv-seconds-out">60 s</output></span></div>
           <div class="row between"><span>Picture style</span><select id="sv-look"></select></div>
           <div class="row between"><span>Cuts</span><select id="sv-cuts"></select></div>
           <div class="row between"><span>Pictures</span>
@@ -181,7 +181,8 @@
             </select>
           </div>
           <div class="row between hidden" id="sv-song-row"><span>Song</span><label class="secondary button-like"><span id="sv-song-name">Choose a song file…</span><input type="file" id="sv-song" accept="audio/*" hidden></label></div>
-          <div class="row between"><span>Captions</span><label class="switch"><input type="checkbox" id="sv-captions" checked><i></i></label></div>
+          <div class="row hidden" id="sv-lyrics-row"><textarea id="sv-lyrics" dir="auto" rows="4" placeholder="Lyrics (optional): they guide the pictures, not word by word. Leave empty for instrumental music."></textarea></div>
+          <div class="row between" id="sv-captions-row"><span>Captions</span><label class="switch"><input type="checkbox" id="sv-captions" checked><i></i></label></div>
         </div>
       </div>
 
@@ -218,9 +219,11 @@
             <div class="row between"><span>Format</span><select id="vp-format"><option value="reel">Reel 9:16</option><option value="youtube">YouTube 16:9</option><option value="square">Square 1:1</option></select></div>
             <div class="row between"><span>Picture style</span><select id="vp-look"></select></div>
             <div class="row between"><span>Cuts</span><select id="vp-cuts"></select></div>
-            <div class="row between"><span>Music</span><select id="vp-music"></select></div>
-            <div class="row between"><span>Narrator</span><select id="vp-voice"></select></div>
-            <div class="row between"><span>Captions</span><label class="switch"><input type="checkbox" id="vp-captions"><i></i></label></div>
+            <div class="row between vp-not-mv"><span>Music</span><select id="vp-music"></select></div>
+            <div class="row between vp-not-mv"><span>Narrator</span><select id="vp-voice"></select></div>
+            <div class="row between vp-not-mv"><span>Captions</span><label class="switch"><input type="checkbox" id="vp-captions"><i></i></label></div>
+            <div class="row between vp-mv-only hidden"><span>Soundtrack</span><span class="muted">your song, complete and untouched</span></div>
+            <div class="row between vp-mv-only hidden"><span>Title at the start</span><label class="switch"><input type="checkbox" id="vp-titlecard"><i></i></label></div>
           </div>
           <div class="ep-actions">
             <button class="secondary" id="vp-rerender">Re-render</button>
@@ -228,8 +231,10 @@
             <button class="secondary danger" id="vp-delete">Delete</button>
           </div>
           <details class="cost" id="vp-cost"></details>
+          <p class="verify hidden" id="vp-verify"></p>
         </div>
       </div>
+      <div class="mv-info hidden" id="vp-mv"></div>
       <div class="group-title vp-scenes-title">Scenes <span class="muted">edit anything, then re-render</span></div>
       <div id="vp-scenes" class="scenes"></div>
       <button class="key-plus" id="vp-add-scene">+ Add a scene</button>

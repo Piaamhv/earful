@@ -1,5 +1,29 @@
 # Earful changelog
 
+## 0.12.0 (2026-12-07)
+
+**Fixed: the noisy background sound in videos (and episodes)**
+- The **cinematic strings warbled more and more** through every long note (their vibrato was calculated wrongly, so the pitch wobble grew with time). That smeared into a noisy, wavering sound under Storytelling videos and cinematic episodes. Now the vibrato is steady.
+- **Less hiss**: hi-hats and shakers are softer at the top, and lo-fi's vinyl hiss and crackle are much quieter (hiss above 5 kHz is down about 13×).
+- **No more pumping**: music used to jump up and down between every scene's narration. Now it dips smoothly under the voice, stays down through short pauses and comes back up gently.
+- **Better balance**: music sits about 20 dB under the voice; every scene's narration is at the same level; peaks are rounded off softly instead of turning the whole video down.
+- **Cleaner audio quality**: videos now have 48 kHz stereo sound (was 24 kHz mono), with click-free edges on every narration clip. Your own song is used at full quality; if it's shorter than the video it repeats with a smooth crossfade instead of a hard jump.
+- Sharper picture: H.264 at CRF 18 (was 20).
+
+**New: music videos (New Video → Music video)**, following a proven music-video production method:
+- **Your song, complete and untouched**: it plays from its first second to its last. It isn't cut, looped, faded early or mixed with anything. The video is exactly as long as the song.
+- **Earful listens first**: length, sample rate and channels, tempo (with how sure it is), beats, the louder and quieter parts and where the sound changes. These become a **song map** (intro, verse, chorus, bridge, outro; names are guesses).
+- **A plan before pictures**: your AI writer writes a short **story idea** (what it's about, what changes, a recurring image, why the ending lands), a **continuity description** (characters, clothes, places, palette) that's added to every picture request so they stay consistent, and a **shot list** with one picture per musical phrase and varied framing (wide, medium, portrait, detail, overhead…). Lyrics are optional and guide the imagery.
+- **Cut to the music**: each picture becomes 1–4 shots (wide, push-in, close-up on its most detailed part, pan), cut on the song's strong beats. Loud parts get quicker hard cuts and a small push on the beat; quiet parts get longer, slower shots and soft dissolves. Fades in from black and out over the song's last moments.
+- The video page shows the **song map** (coloured by energy, with a mark where each picture starts), the story idea, and each scene's time and section. Edit a scene, get a new picture, add or remove scenes (the song is re-divided), then re-render.
+
+**New for every studio video**
+- **Checked after rendering**: Earful reads the finished file and confirms video and audio are both there, at the right size and length. For music videos it also checks the song's ending is intact. The result shows under the cost (✓ or ⚠ with the reason).
+- **Production record**: a manifest.json next to each video lists the plan, every picture request exactly as sent, which service made each picture, the shots and timings, the export settings (including when close-ups are enlarged), and the check result.
+- **Consistent pictures**: storyboards now include a continuity description that's added to every picture request. Earful's offline designer keeps one colour palette per video.
+- Fixed: "New picture" could fail with "No such file" on a video whose scenes folder didn't exist yet.
+
+
 ## 0.11.0 (2026-12-07)
 
 **New: the video studio (Sidebar → New Video)**
