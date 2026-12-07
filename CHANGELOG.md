@@ -1,5 +1,16 @@
 # Earful changelog
 
+## 0.12.1 (2026-12-07)
+
+**Fixed: "The AI writer didn't return any scenes"**
+- **Google Gemini Flash** (Earful's default writer) thinks before it answers, and that thinking came out of the same budget as the answer. On a big storyboard it could use it all and send back an **empty answer**, which Earful then "repaired" into nothing. Now Earful keeps Gemini Flash's thinking short (about 1,000 tokens), and an empty answer counts as a failure: Earful tries again, or moves to your backup writer.
+- A reply that was **cut off** is asked for again with twice the room (instead of being patched and losing scenes).
+- Scenes are found even when the writer **names or wraps them differently** (e.g. inside "storyboard", "Scenes", or as a plain list), puts them in a code block, or adds chatter around them.
+- If the storyboard still has no scenes, Earful **asks once more** with a stricter reminder. If that fails too, the message shows **what the writer actually replied**, so the reason is visible.
+- Episodes (outline and script) read the writer's answers the same tolerant way.
+- More room for long answers: storyboards up to 8,000 tokens, music-video shot lists up to 9,000.
+
+
 ## 0.12.0 (2026-12-07)
 
 **Fixed: the noisy background sound in videos (and episodes)**

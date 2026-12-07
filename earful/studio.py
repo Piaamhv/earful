@@ -159,15 +159,30 @@ def storyboard(req: dict, source_text: str, progress) -> dict:
             + (f"Extra instructions: {req['extra']}\n" if req.get("extra") else "")
             + (f"\nMaterial to base it on:\n{source_text[:40000]}" if source_text else ""))
     progress(0.03, "Writing the storyboard…")
-    data = LLM(load_settings()).chat_json(system, user, max_tokens=6000)
+    from .llm import find_list
+
+    llm = LLM(load_settings())
+    fields = ("narration", "image_prompt", "heading")
+    data = _ask(llm, system, user, 8000)
+    raw = find_list(data, "scenes", fields)
+    if not raw:  # one more go, with a stricter reminder, before giving up
+        print(f"(Storyboard had no scenes. The reply began: {llm.last_reply[:400]!r})")
+        progress(0.04, "The storyboard came back empty, asking the AI writer again…")
+        data = _ask(llm, system + '\nIMPORTANT: the reply must be ONE JSON object with a "scenes" list. Nothing else.',
+                             user, 8000)
+        raw = find_list(data, "scenes", fields)
     scenes = []
-    for s in (data.get("scenes") or [])[:30]:
+    for s in raw[:30]:
+        if not isinstance(s, dict):
+            continue
         scenes.append({"id": uuid.uuid4().hex[:6], "narration": str(s.get("narration") or "").strip(),
                        "heading": str(s.get("heading") or "").strip(), "bullets": [str(b).strip() for b in (s.get("bullets") or [])][:4],
                        "image_prompt": str(s.get("image_prompt") or req["topic"]).strip(), "emoji": str(s.get("emoji") or "")[:4],
                        "image": "", "image_by": "", "audio": "", "audio_text": "", "image_prompt_used": ""})
     if not scenes:
-        raise RuntimeError("The AI writer didn't return any scenes. Try again, or try another AI writer.")
+        said = " ".join(llm.last_reply.split())[:160]
+        raise RuntimeError("The AI writer's answer had no scenes, even after asking twice. "
+                           + (f"It replied: “{said}…”. " if said else "") + "Try again, or add a backup AI writer in Settings.")
     return {"title": str(data.get("title") or req["topic"])[:120], "scenes": scenes, "bible": str(data.get("bible") or "")[:500]}
 
 
@@ -215,10 +230,21 @@ def storyboard_music(req: dict, smap: dict, progress) -> dict:
             + (f"Lyrics (may be incomplete):\n{req['lyrics'][:6000]}\n" if req.get("lyrics") else "Lyrics: not given (treat as instrumental).\n")
             + f"\nSong map (measured; section names are guesses):\n{songmap.describe(smap)}\n\nUnits (one scene each):\n{unit_lines}")
     progress(0.06, "Writing the treatment and shot list…")
-    data = LLM(load_settings()).chat_json(system, user, max_tokens=7000)
-    raw = (data.get("scenes") or [])[:n]
+    from .llm import find_list
+
+    llm = LLM(load_settings())
+    data = _ask(llm, system, user, 9000)
+    raw = find_list(data, "scenes", ("image_prompt", "action", "shot"))
     if not raw:
-        raise RuntimeError("The AI writer didn't return a shot list. Try again, or try another AI writer.")
+        print(f"(Shot list had no scenes. The reply began: {llm.last_reply[:400]!r})")
+        progress(0.07, "The shot list came back empty, asking the AI writer again…")
+        data = _ask(llm, system + '\nIMPORTANT: the reply must be ONE JSON object with a "scenes" list. Nothing else.', user, 9000)
+        raw = find_list(data, "scenes", ("image_prompt", "action", "shot"))
+    raw = [x for x in raw if isinstance(x, dict)][:n]
+    if not raw:
+        said = " ".join(llm.last_reply.split())[:160]
+        raise RuntimeError("The AI writer's answer had no shot list, even after asking twice. "
+                           + (f"It replied: “{said}…”. " if said else "") + "Try again, or add a backup AI writer in Settings.")
     while len(raw) < n:  # too few: reuse the last idea rather than leave the song uncovered
         raw.append(dict(raw[-1]))
     scenes = []
@@ -230,6 +256,14 @@ def storyboard_music(req: dict, smap: dict, progress) -> dict:
     t = data.get("treatment") if isinstance(data.get("treatment"), dict) else {}
     return {"title": str(data.get("title") or req["topic"])[:120], "scenes": scenes, "bible": str(data.get("bible") or "")[:600],
             "treatment": {k: str(t.get(k) or "")[:300] for k in ("about", "change", "motif", "ending")}}
+
+
+def _ask(llm, system: str, user: str, max_tokens: int) -> dict:
+    """The writer's JSON answer, or {} when it never sent valid JSON (so we can ask again, then explain)."""
+    try:
+        return llm.chat_json(system, user, max_tokens=max_tokens)
+    except ValueError:
+        return {}
 
 
 def picture_prompt(meta: dict, sc: dict) -> str:

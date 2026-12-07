@@ -68,8 +68,11 @@ def write_outline(llm: LLM, req: dict, source_text: str) -> dict:
         '"points": ["key point", "..."], "minutes": 3}]}\n'
         f"The section minutes must add up to about {req['minutes']}."
     )
-    outline = llm.chat_json(system, user, max_tokens=3000)
-    if not outline.get("sections"):
+    from .llm import find_list
+
+    outline = llm.chat_json(system, user, max_tokens=4000)
+    outline["sections"] = find_list(outline, "sections", ("title", "points", "minutes"))
+    if not outline["sections"]:
         raise ValueError("The LLM returned an outline without sections. Try again or try another model.")
     return outline
 
@@ -114,10 +117,14 @@ def write_section(llm: LLM, req: dict, source_text: str, outline: dict, index: i
             '(how many, where). The line before a break can lead into it and the line after can come back from it, '
             'briefly and naturally ("After a quick break, let\'s get into...", "Okay, we\'re back."), but not every time.'
         )
-    data = llm.chat_json(system, user, max_tokens=6000)
+    from .llm import find_list
+
+    data = llm.chat_json(system, user, max_tokens=8000)
     lines = []
     valid = {"A"} if len(req["hosts"]) == 1 else {"A", "B"}
-    for line in data.get("lines", []):
+    for line in find_list(data, "lines", ("speaker", "text")):
+        if not isinstance(line, dict):
+            continue
         speaker = str(line.get("speaker", "A")).strip().upper()[:1]
         text = str(line.get("text", "")).strip()
         tone = str(line.get("tone", "neutral")).strip().lower()
