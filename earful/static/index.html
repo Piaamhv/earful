@@ -11,6 +11,7 @@
   <aside class="sidebar">
     <div class="brand"><span class="logo" aria-hidden="true"></span>Earful<span class="version" id="app-version" title="Earful version"></span></div>
     <button class="nav-item active" id="nav-new"><span class="plus">+</span> New Episode</button>
+    <button class="nav-item" id="nav-studio"><span class="plus">+</span> New Video</button>
     <button class="nav-item" id="nav-videos"><span class="plus">▶</span> Videos</button>
     <div id="jobs" class="jobs"></div>
     <div class="side-scroll">
@@ -133,13 +134,117 @@
       <div class="transcript" id="ep-transcript"></div>
     </section>
 
+    <!-- New video (studio) -->
+    <section id="view-studio-new" class="view hidden">
+      <header class="hero">
+        <h1>What should the video show?</h1>
+        <p class="sub">Describe a topic. Earful writes the scenes, makes a picture for each, records the narration, adds music and cuts it together.</p>
+      </header>
+      <textarea id="sv-topic" class="topic" rows="3" placeholder="How honeybees tell each other where the flowers are"></textarea>
+
+      <div class="group">
+        <div class="group-title">Style</div>
+        <div class="card">
+          <div id="sv-styles" class="chips"></div>
+          <p class="row-note style-note hidden" id="sv-style-note"></p>
+          <div class="row"><textarea id="sv-extra" rows="2" placeholder="Anything else? e.g. “for kids”, “end with a question”, “a fox as the main character”"></textarea></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Look</div>
+        <div class="card">
+          <div class="row between"><span>Format</span>
+            <div class="segmented" id="sv-format"><button data-v="reel">Reel 9:16</button><button data-v="youtube">YouTube 16:9</button><button data-v="square">Square 1:1</button></div>
+          </div>
+          <div class="row between"><span>Length</span><span class="slider-wrap"><input type="range" id="sv-seconds" min="15" max="300" step="5" value="60"><output id="sv-seconds-out">60 s</output></span></div>
+          <div class="row between"><span>Picture style</span><select id="sv-look"></select></div>
+          <div class="row between"><span>Cuts</span><select id="sv-cuts"></select></div>
+          <div class="row between"><span>Pictures</span>
+            <select id="sv-pictures"><option value="ai">AI pictures (your picture services)</option><option value="designer">Earful's own designer (offline, free, abstract)</option></select>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Sound</div>
+        <div class="card">
+          <div class="row between"><span>Language</span>
+            <select id="sv-language"><option>English</option><option>Spanish</option><option>French</option><option>Italian</option><option>Portuguese</option><option>Hindi</option><option>Japanese</option><option>Chinese</option><option value="Persian">Persian (Farsi)</option></select>
+          </div>
+          <div class="row between"><span>Narrator</span><select id="sv-voice"></select></div>
+          <div class="row between"><span>Music</span>
+            <select id="sv-music">
+              <option value="off">Off</option><option value="cinematic">Cinematic</option><option value="ambient">Ambient</option><option value="lofi">Lo-fi</option>
+              <option value="upbeat">Upbeat</option><option value="calm">Calm</option><option value="jazz">Jazzy</option><option value="news">News</option><option value="playful">Playful</option>
+              <option value="own">Your own song…</option>
+            </select>
+          </div>
+          <div class="row between hidden" id="sv-song-row"><span>Song</span><label class="secondary button-like"><span id="sv-song-name">Choose a song file…</span><input type="file" id="sv-song" accept="audio/*" hidden></label></div>
+          <div class="row between"><span>Captions</span><label class="switch"><input type="checkbox" id="sv-captions" checked><i></i></label></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="group-title">Material <span class="muted">optional</span></div>
+        <div class="card">
+          <div class="row"><input type="file" id="sv-files" multiple accept=".pdf,.txt,.md,.markdown,.html,.htm,.csv,.json"></div>
+          <div class="row"><textarea id="sv-urls" rows="1" placeholder="Web page links, one per line"></textarea></div>
+          <div class="row"><textarea id="sv-notes" rows="2" placeholder="Or paste notes, an article, a script…"></textarea></div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="primary" id="sv-create">Create Video</button>
+        <p class="hint" id="sv-hint"></p>
+      </div>
+    </section>
+
+    <!-- A studio video -->
+    <section id="view-studio" class="view hidden wide-view">
+      <header class="vp-head">
+        <input id="vp-title" class="pj-name" dir="auto">
+        <div class="eyebrow" id="vp-meta"></div>
+      </header>
+      <div class="vp-top">
+        <div class="vp-player"><video id="vp-video" controls playsinline></video><div class="vp-empty hidden" id="vp-empty">Not rendered yet.</div></div>
+        <div class="vp-side">
+          <div class="render-bar hidden" id="vp-render-bar">
+            <b>You changed things.</b> Re-render to see them.
+            <label class="vp-check"><input type="checkbox" id="vp-newpics"> New pictures for every scene</label>
+            <button class="primary small" id="vp-render">Re-render</button>
+          </div>
+          <div class="card">
+            <div class="row between"><span>Format</span><select id="vp-format"><option value="reel">Reel 9:16</option><option value="youtube">YouTube 16:9</option><option value="square">Square 1:1</option></select></div>
+            <div class="row between"><span>Picture style</span><select id="vp-look"></select></div>
+            <div class="row between"><span>Cuts</span><select id="vp-cuts"></select></div>
+            <div class="row between"><span>Music</span><select id="vp-music"></select></div>
+            <div class="row between"><span>Narrator</span><select id="vp-voice"></select></div>
+            <div class="row between"><span>Captions</span><label class="switch"><input type="checkbox" id="vp-captions"><i></i></label></div>
+          </div>
+          <div class="ep-actions">
+            <button class="secondary" id="vp-rerender">Re-render</button>
+            <button class="secondary" id="vp-reveal">Show in Finder</button>
+            <button class="secondary danger" id="vp-delete">Delete</button>
+          </div>
+          <details class="cost" id="vp-cost"></details>
+        </div>
+      </div>
+      <div class="group-title vp-scenes-title">Scenes <span class="muted">edit anything, then re-render</span></div>
+      <div id="vp-scenes" class="scenes"></div>
+      <button class="key-plus" id="vp-add-scene">+ Add a scene</button>
+    </section>
+
     <!-- Videos -->
     <section id="view-videos" class="view hidden">
       <header class="hero">
         <h1>Videos</h1>
-        <p class="sub">Turn an episode into a Reel, TikTok or YouTube Short, a YouTube video or a square post: moving sound bars and captions that light up word by word.</p>
+        <p class="sub">Videos you made in the studio, and clips made from your episodes (Reels, Shorts, YouTube, square posts).</p>
       </header>
-      <div class="pj-actions"><button class="primary small" id="vid-new">+ New video</button></div>
+      <div class="pj-actions"><button class="primary small" id="vid-studio">+ New video</button><button class="secondary" id="vid-new">Clip from an episode</button></div>
+      <div class="group-title">Made in the studio</div>
+      <div class="video-grid" id="studio-videos"></div>
+      <div class="group-title">Clips from episodes</div>
       <div class="video-grid" id="videos"></div>
     </section>
 
@@ -270,6 +375,12 @@
       <div class="group-title">Online voices <span class="muted">most expressive · Persian and 100+ languages</span></div>
       <div class="conn-list" id="s-voices"></div>
       <p class="footnote">Service 1 reads every line. If it fails for a line, service 2 reads that line with a similar voice (same gender), then 3. Choose hosts' voices on the New Episode page. Only the line being spoken is sent, with your own key.</p>
+    </div>
+
+    <div class="group">
+      <div class="group-title">Pictures for videos <span class="muted">the studio's scene pictures</span></div>
+      <div class="conn-list" id="s-images"></div>
+      <p class="footnote">Service 1 makes every picture; the next one only when it fails. With none added, free Pollinations is used (no key). If every service fails, Earful's own designer draws the picture on your Mac, so a video always gets made.</p>
     </div>
 
     <div class="group">

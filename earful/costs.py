@@ -85,6 +85,14 @@ def voice(service: str, label: str, model: str, chars: int = 0, seconds: float =
     _add({"kind": "voice", "service": label, "model": model or "", "chars": int(chars), "seconds": round(seconds, 2), "usd": usd})
 
 
+IMAGE_PRICES = {"pollinations": 0.0, "cloudflare": 0.0, "gemini": 0.039, "openai": 0.042, "designer": 0.0}  # USD per picture
+
+
+def image(service: str, label: str, model: str) -> None:
+    """One picture for a video. Cloudflare: within its free daily allowance."""
+    _add({"kind": "image", "service": label, "model": model or "", "usd": IMAGE_PRICES.get(service)})
+
+
 def summarize(items: list[dict], what: str) -> dict:
     """Group the counted calls into one cost record ("run") for an episode."""
     groups: dict[tuple, dict] = {}

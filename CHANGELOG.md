@@ -1,5 +1,25 @@
 # Earful changelog
 
+## 0.11.0 (2026-12-07)
+
+**New: the video studio (Sidebar → New Video)**
+- Make a video from scratch, like an episode but with pictures. Describe a topic (and add notes, links or files), and Earful:
+  1. writes a **storyboard**: scenes with narration, on-screen text and a picture idea (your AI writer);
+  2. records the **narration** with the narrator you pick (or none: music and text only);
+  3. makes a **picture for every scene** (see Pictures below);
+  4. composes **music** for the mood, quietly under the voice, or uses **your own song**;
+  5. **cuts it together**: slow camera moves over each picture, transitions, titles, bullet points, numbers and word-by-word captions.
+- **Styles**, each setting the rest to suit it: **Storytelling**, **Presentation** (slides with a title and key points that appear one by one), **Explainer**, **Top list** (numbered, punchy), **News brief** (headline bar) and **Quotes & ideas** (big words, no voice).
+- **Choose everything**: format (Reel 9:16, YouTube 16:9, Square 1:1), length (15 s to 5 min), picture style (cinematic photo, natural photo, illustration, 3D, anime, watercolour, dark neon, minimal), cuts (smooth crossfade, fast cuts, slide, fade through black), music, narrator, language (Persian included) and captions.
+- **Edit afterwards**: every scene's narration, heading, key points and picture idea; reorder, remove or add scenes; ask for a **new picture**; change format, picture style, cuts, music, narrator or captions; then **Re-render** (only what changed is redone; tick "New pictures for every scene" for a fresh set).
+- Videos are saved in your episodes folder under Videos/, with their pictures and narration. The Videos page lists studio videos and episode clips.
+
+**New: pictures for videos (Settings → Pictures for videos)**
+- Picture services, tried in order like voices: **Pollinations** (free, no key needed), **Cloudflare Workers AI** (about 230 free pictures a day with a free account), **Google Gemini "Nano Banana"** and **OpenAI**. With none added, free Pollinations is used.
+- **Earful's own designer**: if every service fails (or you choose it), Earful draws the picture itself on your Mac: abstract artwork in the scene's colours with an emoji for the scene, no AI and no internet. A video always gets made.
+- Each picture service has a **Test** button. Pictures show up in the cost overview.
+
+
 ## 0.10.0 (2026-12-06)
 
 **New: videos (Reels, TikTok, Shorts, YouTube, square posts)**

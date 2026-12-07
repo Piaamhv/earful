@@ -43,6 +43,8 @@ const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 async function boot() {
   const b = await api("/api/bootstrap");
   state.videoFormats = b.video_formats || {};
+  state.imageServices = b.image_services || {};
+  state.studio = b.studio || { styles: {}, cuts: {}, looks: {} };
   state.settings = b.settings; state.providers = b.providers; state.voiceServices = b.voice_services || {}; state.styles = b.styles; state.projects = b.projects || [];
   $("app-version").textContent = b.version ? `v${b.version}` : "";
   setRate(+b.settings.playback_rate || 1);
@@ -102,8 +104,9 @@ document.querySelectorAll("#music-use button").forEach((b) => (b.onclick = () =>
 
 // ------------------------------------------------------------ views
 function showView(name) {
-  for (const v of ["new", "episode", "project", "videos"]) $(`view-${v}`).classList.toggle("hidden", v !== name);
-  $("nav-videos").classList.toggle("active", name === "videos");
+  for (const v of ["new", "episode", "project", "videos", "studio-new", "studio"]) $(`view-${v}`).classList.toggle("hidden", v !== name);
+  $("nav-videos").classList.toggle("active", name === "videos" || name === "studio");
+  $("nav-studio").classList.toggle("active", name === "studio-new");
   state.view = name;
   $("nav-new").classList.toggle("active", name === "new");
   document.querySelectorAll("#library .nav-item").forEach((b) => b.classList.toggle("active", name === "episode" && b.dataset.id === state.episode?.id));
@@ -334,6 +337,15 @@ async function pollJobs() {
 }
 
 async function onJobDone(j) {
+  if (j.kind === "studio" && !j.error) {
+    api(`/api/jobs/${j.id}/dismiss`, { method: "POST" }).then(() => { delete state.jobs[j.id]; renderJobs(); });
+    const id = j.video.id;
+    if (state.view === "studio" && VP?.id === id) openStudioVideo(id);
+    else if (state.view === "studio-new" || !state.view) openStudioVideo(id);
+    else if (state.view === "videos") renderVideos();
+    toast(`Your video “${j.video.title}” is ready 🎬`, 8000, { label: "Open", run: () => openStudioVideo(id) });
+    return;
+  }
   if (j.kind === "video" && !j.error) {
     api(`/api/jobs/${j.id}/dismiss`, { method: "POST" }).then(() => { delete state.jobs[j.id]; renderJobs(); });
     const v = { ...j.video, episode_id: j.episode.id, episode_title: j.episode.title };
@@ -564,21 +576,21 @@ function renderProjectEpisodes() {
 // ------------------------------------------------------------ what an episode cost (estimate, see costs.py)
 const usd = (v) => (v === 0 ? "free" : v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
 const num = (n) => Math.round(n).toLocaleString();
-function renderCost(ep) {
-  const box = $("ep-cost");
+function renderCost(ep, box = $("ep-cost"), none = "not tracked for episodes made before Earful 0.10") {
   const runs = ep.costs || [];
   if (!runs.length) {
-    box.innerHTML = `<summary><span>Cost</span><span class="muted">not tracked for episodes made before Earful 0.10</span></summary>`;
+    box.innerHTML = `<summary><span>Cost</span><span class="muted">${none}</span></summary>`;
     return;
   }
   const total = runs.reduce((a, r) => a + (r.total_usd || 0), 0);
   const unknown = runs.some((r) => !r.complete);
   const rows = runs.map((r) => {
     const lines = r.lines.map((l) => {
-      const what = l.kind === "writer" ? "Writing" : "Voices";
+      const what = l.kind === "writer" ? "Writing" : l.kind === "image" ? "Pictures" : "Voices";
       const name = l.model && !l.local ? `${escapeHtml(l.service)} <span class="muted">${escapeHtml(l.model)}</span>` : escapeHtml(l.service);
       let amount = "";
       if (l.kind === "writer") amount = `${l.calls} call${l.calls === 1 ? "" : "s"} · ${num(l.in)} in / ${num(l.out)} out tokens`;
+      else if (l.kind === "image") amount = `${l.calls} picture${l.calls === 1 ? "" : "s"}`;
       else if (!l.local) amount = `${l.calls} line${l.calls === 1 ? "" : "s"} · ${l.seconds < 90 ? Math.round(l.seconds) + " s" : Math.round(l.seconds / 60) + " min"} · ${num(l.chars)} characters`;
       const price = l.unknown ? `<span class="muted">price unknown</span>` : usd(l.usd);
       return `<div class="cost-line"><span class="cost-what">${what}</span><span class="cost-name">${name}<small>${amount}</small></span><span class="cost-usd">${price}</span></div>`;
@@ -890,6 +902,7 @@ function openSettings() {
   loadDrafts();
   renderConns("writers");
   renderConns("voice_services");
+  renderConns("image_services");
   $("settings").classList.remove("hidden");
   watchEngines();
 }
@@ -901,14 +914,16 @@ $("s-temp").oninput = () => ($("s-temp-out").textContent = (+$("s-temp").value).
 const CONN = {
   writers: { el: "s-writers", typeKey: "provider", order: ["gemini", "openai", "openrouter_free", "anthropic", "openrouter", "groq", "ollama", "lmstudio", "custom"] },
   voice_services: { el: "s-voices", typeKey: "service", order: ["gemini", "openai", "elevenlabs", "azure"] },
+  image_services: { el: "s-images", typeKey: "service", order: ["pollinations", "cloudflare", "gemini", "openai"] },
 };
-let drafts = { writers: [], voice_services: [] };
+let drafts = { writers: [], voice_services: [], image_services: [] };
 const testMarks = {};  // connection id -> {ok, text}
-const presets = (kind) => (kind === "writers" ? state.providers : state.voiceServices);
+const presets = (kind) => ({ writers: state.providers, voice_services: state.voiceServices, image_services: state.imageServices }[kind]);
 
 function loadDrafts() {
   drafts.writers = (state.settings.writers || []).map((c) => ({ ...c, key: "" }));
   drafts.voice_services = (state.settings.voice_services || []).map((c) => ({ ...c, key: "" }));
+  drafts.image_services = (state.settings.image_services || []).map((c) => ({ ...c, key: "" }));
 }
 
 function newConn(kind) {
@@ -916,12 +931,13 @@ function newConn(kind) {
   const type = CONN[kind].order.find((t) => !used.includes(t)) || CONN[kind].order[0];
   const id = Math.random().toString(36).slice(2, 10);
   if (kind === "writers") { const p = state.providers[type]; return { id, provider: type, model: p.model, base_url: p.base_url, key: "", key_hint: "" }; }
+  if (kind === "image_services") return { id, service: type, model: state.imageServices[type].model, account: "", key: "", key_hint: "" };
   return { id, service: type, model: state.voiceServices[type].model, region: "", key: "", key_hint: "" };
 }
 
 function renderConns(kind) {
   const box = $(CONN[kind].el), list = drafts[kind], typeKey = CONN[kind].typeKey;
-  const what = kind === "writers" ? "AI writer" : "voice service";
+  const what = { writers: "AI writer", voice_services: "voice service", image_services: "picture service" }[kind];
   box.innerHTML = "";
   list.forEach((c, i) => {
     const preset = presets(kind)[c[typeKey]];
@@ -930,7 +946,8 @@ function renderConns(kind) {
     card.className = "conn card" + (mark ? (mark.ok ? " ok" : " bad") : "");
     const options = CONN[kind].order.filter((t) => presets(kind)[t]).map((t) => `<option value="${t}" ${t === c[typeKey] ? "selected" : ""}>${escapeHtml(presets(kind)[t].label)}</option>`).join("");
     const needsKey = kind === "writers" ? preset.needs_key : true;
-    const keyPh = c.key_hint ? `••••••••${c.key_hint.replace("…", "")}  (saved, type to replace)` : (needsKey ? "paste the API key" : "not needed");
+    const optionalKey = kind === "image_services" && !preset.needs_key;
+    const keyPh = c.key_hint ? `••••••••${c.key_hint.replace("…", "")}  (saved, type to replace)` : optionalKey ? "optional: free key for more speed" : (needsKey ? "paste the API key" : "not needed");
     const role = list.length > 1 ? (i === 0 ? "tried first" : "backup, used if the ones above fail") : "";
     const help = kind === "writers" ? (preset.free ? "Free: get a key at openrouter.ai/settings/keys. About 50 requests a day." : "") : preset.help;
     card.innerHTML = `
@@ -939,6 +956,7 @@ function renderConns(kind) {
       <div class="row between"><span>${kind === "writers" ? "Provider" : "Service"}</span><select data-f="${typeKey}">${options}</select></div>
       ${kind === "voice_services" && c.service === "azure" ? "" : `<div class="row between"><span>Model</span><input data-f="model" list="dl-${c.id}" placeholder="${escapeHtml(kind === "writers" ? preset.model || "model name" : preset.model || "automatic")}" value="${escapeHtml(c.model || "")}"><datalist id="dl-${c.id}"></datalist></div>`}
       ${kind === "writers" ? `<div class="row between"><span>Address</span><input data-f="base_url" placeholder="https://…/v1" value="${escapeHtml(c.base_url || "")}"></div>` : ""}
+      ${kind === "image_services" && preset.needs_account ? `<div class="row between"><span>Account ID</span><input data-f="account" placeholder="from the Cloudflare dashboard" value="${escapeHtml(c.account || "")}"></div>` : ""}
       ${kind === "voice_services" && preset.needs_region ? `<div class="row between"><span>Region</span><input data-f="region" placeholder="e.g. westeurope" value="${escapeHtml(c.region || "")}"></div>` : ""}
       ${needsKey ? `<div class="row between"><span>API key</span><span class="key-field"><input data-f="key" type="password" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(keyPh)}"><button class="kb" data-act="show" title="Show what you type">${eye}</button></span></div>` : ""}
       <div class="row between"><span class="muted conn-out">${escapeHtml(mark ? mark.text : help || "Your key stays on this Mac.")}</span><button class="secondary" data-act="test">Test</button></div>`;
@@ -1029,9 +1047,9 @@ async function testConn(kind, c, card) {
   const out = card.querySelector(".conn-out");
   out.textContent = "Testing…";
   await saveConns(kind);
-  const path = kind === "writers" ? `/api/test-writer/${c.id}` : `/api/test-voice-service/${c.id}`;
+  const path = { writers: `/api/test-writer/${c.id}`, voice_services: `/api/test-voice-service/${c.id}`, image_services: `/api/test-image-service/${c.id}` }[kind];
   const r = await api(path, { method: "POST", json: { language: $("language").value } });
-  testMarks[c.id] = { ok: r.ok, text: r.ok ? (kind === "writers" ? `✓ Works: “${r.reply.slice(0, 40)}”` : "✓ Works.") : `✕ ${r.error.slice(0, 200)}` };
+  testMarks[c.id] = { ok: r.ok, text: r.ok ? (kind === "writers" ? `✓ Works: “${r.reply.slice(0, 40)}”` : kind === "image_services" ? "✓ Works: it made a test picture." : "✓ Works.") : `✕ ${r.error.slice(0, 200)}` };
   card.classList.toggle("ok", r.ok); card.classList.toggle("bad", !r.ok);
   out.textContent = testMarks[c.id].text;
 }
@@ -1045,6 +1063,7 @@ async function saveSettings() {
   const folderChanged = payload.episodes_dir !== state.settings.episodes_dir;
   await saveConns("writers");
   await saveConns("voice_services");
+  await saveConns("image_services");
   const r = await api("/api/settings", { method: "POST", json: payload });
   state.settings = r.settings;
   if (folderChanged) refreshLibrary();
@@ -1066,9 +1085,10 @@ $("vid-new").onclick = () => openVideoSheet();
 $("ep-video").onclick = () => openVideoSheet(state.episode?.id);
 
 async function renderVideos() {
+  renderStudioGrid();
   const r = await api("/api/videos");
   fillVideoGrid($("videos"), r.videos, true);
-  if (!r.videos.length) $("videos").innerHTML = `<div class="card-empty">No videos yet. Click “+ New video”, or “Make video” on any episode.</div>`;
+  if (!r.videos.length) $("videos").innerHTML = `<div class="card-empty">No clips yet. Use “Clip from an episode”, or “Make video” on any episode.</div>`;
 }
 
 function fillVideoGrid(box, list, showEpisode) {
@@ -1150,6 +1170,243 @@ $("vs-create").onclick = async () => {
     pollJobs();
   } catch (e) { toast(e.message, 7000); }
 };
+
+// ------------------------------------------------------------ the video studio: a video from scratch
+const SV = { style: "storytelling", format: "reel" };
+const MUSIC_LABELS = { off: "Off", cinematic: "Cinematic", ambient: "Ambient", lofi: "Lo-fi", upbeat: "Upbeat", calm: "Calm", jazz: "Jazzy", news: "News", playful: "Playful" };
+const fmtSecs = (s) => (s >= 90 ? `${Math.floor(s / 60)} min${s % 60 ? " " + Math.round(s % 60) + " s" : ""}` : `${Math.round(s)} s`);
+
+$("nav-studio").onclick = () => openStudioNew();
+$("vid-studio").onclick = () => openStudioNew();
+
+function fillSelect(el, entries, value) {
+  el.innerHTML = entries.map(([v, label]) => `<option value="${escapeHtml(v)}" ${v === value ? "selected" : ""}>${escapeHtml(label)}</option>`).join("");
+}
+
+async function voiceOptions(language, value, withNone = true) {
+  let list = [];
+  try { list = (await api(`/api/voices?language=${encodeURIComponent(language)}`)).voices; } catch { /* offline */ }
+  const entries = (withNone ? [["", "No voice (music and text only)"]] : []).concat(list.map((v) => [v.id, v.label]));
+  return { entries, first: list.find((v) => v.ready)?.id || list[0]?.id || "" };
+}
+
+async function openStudioNew() {
+  showView("studio-new");
+  const st = state.studio;
+  $("sv-styles").innerHTML = "";
+  const order = ["storytelling", "presentation", "explainer", "toplist", "news", "quotes"];
+  const ids = order.filter((k) => st.styles[k]).concat(Object.keys(st.styles).filter((k) => !order.includes(k)));
+  SV.order = ids;
+  for (const [id, s] of ids.map((k) => [k, st.styles[k]])) {
+    const b = document.createElement("button");
+    b.className = "chip" + (id === SV.style ? " on" : "");
+    b.textContent = s.label;
+    b.title = s.desc;
+    b.onclick = () => { SV.style = id; applyStudioStyle(); openStudioChips(); };
+    $("sv-styles").appendChild(b);
+  }
+  fillSelect($("sv-look"), Object.entries(st.looks), $("sv-look").value || "cinematic");
+  fillSelect($("sv-cuts"), Object.entries(st.cuts), $("sv-cuts").value || "smooth");
+  if (!SV.started) { SV.started = true; applyStudioStyle(); }
+  await studioVoices();
+  updateStudioHint();
+}
+function openStudioChips() { document.querySelectorAll("#sv-styles .chip").forEach((c, i) => c.classList.toggle("on", SV.order[i] === SV.style)); }
+
+function applyStudioStyle() {
+  const s = state.studio.styles[SV.style];
+  const r = s.recommend;
+  setStudioFormat(r.format);
+  $("sv-seconds").value = r.seconds; $("sv-seconds-out").textContent = fmtSecs(r.seconds);
+  $("sv-look").value = r.look; $("sv-cuts").value = r.cuts; $("sv-music").value = r.music;
+  $("sv-captions").checked = r.captions;
+  $("sv-song-row").classList.add("hidden");
+  if (!r.narration) $("sv-voice").value = "";
+  else if (!$("sv-voice").value && SV.firstVoice) $("sv-voice").value = SV.firstVoice;
+  const look = state.studio.looks[r.look], cuts = state.studio.cuts[r.cuts].split(" (")[0].toLowerCase();
+  $("sv-style-note").innerHTML = `<b>${escapeHtml(s.label)}:</b> ${escapeHtml(s.desc)} Set to ${escapeHtml(state.videoFormats[r.format].ratio)} · ${fmtSecs(r.seconds)} · ${escapeHtml(look.toLowerCase())} pictures · ${escapeHtml(cuts)} cuts · ${r.music === "off" ? "no music" : MUSIC_LABELS[r.music].toLowerCase() + " music"}${r.narration ? "" : " · no voice"}. Change anything you like.`;
+  $("sv-style-note").classList.remove("hidden");
+}
+
+function setStudioFormat(f) {
+  SV.format = f;
+  document.querySelectorAll("#sv-format button").forEach((b) => b.classList.toggle("on", b.dataset.v === f));
+}
+document.querySelectorAll("#sv-format button").forEach((b) => (b.onclick = () => setStudioFormat(b.dataset.v)));
+$("sv-seconds").oninput = () => ($("sv-seconds-out").textContent = fmtSecs(+$("sv-seconds").value));
+$("sv-music").onchange = () => { $("sv-song-row").classList.toggle("hidden", $("sv-music").value !== "own"); if ($("sv-music").value === "own") $("sv-song").click(); };
+$("sv-song").onchange = () => ($("sv-song-name").textContent = $("sv-song").files[0]?.name || "Choose a song file…");
+$("sv-language").onchange = studioVoices;
+$("sv-topic").oninput = updateStudioHint;
+
+async function studioVoices() {
+  const keep = $("sv-voice").value;
+  const { entries, first } = await voiceOptions($("sv-language").value);
+  SV.firstVoice = first;
+  const want = state.studio.styles[SV.style].recommend.narration;
+  fillSelect($("sv-voice"), entries, entries.some(([v]) => v === keep) && keep ? keep : want ? first : "");
+}
+
+function updateStudioHint() {
+  const pics = $("sv-pictures").value === "designer" ? "Earful's own designer" : state.settings.has_image_service ? "your picture services" : "free Pollinations (add others in Settings)";
+  $("sv-hint").textContent = !state.settings.has_writer ? "First, add an AI writer and its key in Settings." : `Pictures by ${pics}.`;
+}
+$("sv-pictures").onchange = updateStudioHint;
+
+$("sv-create").onclick = async () => {
+  const topic = $("sv-topic").value.trim();
+  if (!topic && !$("sv-notes").value.trim() && !$("sv-files").files.length) return toast("Tell Earful what the video is about.");
+  if ($("sv-music").value === "own" && !$("sv-song").files.length) return toast("Choose your song file, or pick a music mood.");
+  const req = {
+    topic, extra: $("sv-extra").value.trim(), style: SV.style, format: SV.format, seconds: +$("sv-seconds").value,
+    look: $("sv-look").value, cuts: $("sv-cuts").value, pictures: $("sv-pictures").value, language: $("sv-language").value,
+    voice: $("sv-voice").value, narration: !!$("sv-voice").value, music: $("sv-music").value, captions: $("sv-captions").checked,
+    speed: 1.0, notes: $("sv-notes").value.trim(), urls: $("sv-urls").value.split("\n"),
+  };
+  const fd = new FormData();
+  fd.append("request", JSON.stringify(req));
+  for (const f of $("sv-files").files) fd.append("files", f);
+  if (req.music === "own") fd.append("song", $("sv-song").files[0]);
+  $("sv-create").disabled = true;
+  try {
+    const r = await fetch("/api/studio", { method: "POST", body: fd, headers: { "X-Earful-Token": TOKEN } });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Couldn't start the video");
+    toast("Making your video… follow it in the sidebar. You can keep working.");
+    pollJobs();
+  } catch (e) { toast(e.message, 7000); }
+  $("sv-create").disabled = false;
+};
+
+// ------------------------------------------------------------ a studio video: watch, edit scenes, re-render
+const studioSrc = (id, name) => `/studio/${encodeURIComponent(id)}/${name}?t=${TOKEN}`;
+let VP = null;
+
+async function openStudioVideo(id) {
+  VP = await api(`/api/studio/${encodeURIComponent(id)}`);
+  showView("studio");
+  renderStudioVideo();
+}
+
+function renderStudioVideo() {
+  const v = VP, o = v.options, st = state.studio;
+  $("vp-title").value = v.title;
+  const f = state.videoFormats[o.format];
+  $("vp-meta").textContent = `${st.styles[v.style]?.label || v.style} · ${f.label} ${f.ratio}${v.duration ? " · " + fmtSecs(v.duration) : ""} · ${v.scenes.length} scenes`;
+  const vid = $("vp-video");
+  vid.className = `fmt-${o.format}`;
+  if (v.file) {
+    const src = studioSrc(v.id, v.file) + "&v=" + (v.rendered || "");
+    if (vid.getAttribute("src") !== src) vid.src = src;
+    vid.classList.remove("hidden"); $("vp-empty").classList.add("hidden");
+  } else { vid.removeAttribute("src"); vid.classList.add("hidden"); $("vp-empty").classList.remove("hidden"); }
+  $("vp-render-bar").classList.toggle("hidden", !v.needs_render);
+  $("vp-format").value = o.format;
+  fillSelect($("vp-look"), Object.entries(st.looks), o.look);
+  fillSelect($("vp-cuts"), Object.entries(st.cuts), o.cuts);
+  fillSelect($("vp-music"), Object.entries(MUSIC_LABELS).concat(v.song ? [["own", "Your song"]] : []), o.music);
+  $("vp-captions").checked = !!o.captions;
+  voiceOptions(v.language || "English", o.voice).then(({ entries }) => fillSelect($("vp-voice"), entries, o.narration ? o.voice : ""));
+  renderCostInto($("vp-cost"), v.costs || []);
+  renderScenes();
+}
+
+function renderScenes() {
+  const box = $("vp-scenes");
+  box.innerHTML = "";
+  const layout = state.studio.styles[VP.style]?.layout;
+  VP.scenes.forEach((sc, i) => {
+    const card = document.createElement("div");
+    card.className = `scene fmt-${VP.options.format}`;
+    card.innerHTML = `
+      <div class="scene-pic">${sc.image ? `<img src="${studioSrc(VP.id, sc.image)}" alt="">` : `<span class="muted">picture made at render</span>`}
+        <button class="secondary scene-newpic" data-act="pic">New picture</button><small class="muted scene-by">${escapeHtml(sc.image_by || "")}</small></div>
+      <div class="scene-fields">
+        <div class="scene-head"><span class="conn-n">${i + 1}</span>
+          <input data-f="heading" dir="auto" placeholder="${layout === "slides" ? "Slide title" : "On-screen heading (optional)"}" value="${escapeHtml(sc.heading || "")}">
+          <span class="conn-tools">${i > 0 ? `<button class="kb" data-act="up" title="Move up">↑</button>` : ""}<button class="kb danger" data-act="remove" title="Remove this scene">${trash}</button></span></div>
+        ${layout === "slides" ? `<label>Key points <small class="muted">one per line</small><textarea data-f="bullets" dir="auto" rows="2">${escapeHtml((sc.bullets || []).join("\n"))}</textarea></label>` : ""}
+        <label>${layout === "quote" ? "Words on screen" : "Narration"}<textarea data-f="narration" dir="auto" rows="3">${escapeHtml(sc.narration || "")}</textarea></label>
+        <label>Picture idea <small class="muted">in English works best</small><textarea data-f="image_prompt" rows="2">${escapeHtml(sc.image_prompt || "")}</textarea></label>
+      </div>`;
+    card.querySelectorAll("[data-f]").forEach((el) => (el.onchange = () => {
+      const fld = el.dataset.f;
+      sc[fld] = fld === "bullets" ? el.value.split("\n").map((x) => x.trim()).filter(Boolean) : el.value;
+      saveStudio({ scenes: VP.scenes });
+    }));
+    card.querySelectorAll("button[data-act]").forEach((b) => (b.onclick = async () => {
+      const act = b.dataset.act;
+      if (act === "up") { [VP.scenes[i - 1], VP.scenes[i]] = [VP.scenes[i], VP.scenes[i - 1]]; await saveStudio({ scenes: VP.scenes }); return renderScenes(); }
+      if (act === "remove") {
+        if (VP.scenes.length <= 1) return toast("A video needs at least one scene.");
+        if (!confirm(`Remove scene ${i + 1}?`)) return;
+        VP.scenes.splice(i, 1); await saveStudio({ scenes: VP.scenes }); return renderScenes();
+      }
+      if (act === "pic") {
+        b.disabled = true; b.textContent = "Making… (up to ~20 s)";
+        try {
+          const prompt = card.querySelector('[data-f="image_prompt"]').value;
+          VP = await api(`/api/studio/${encodeURIComponent(VP.id)}/scenes/${i}/picture`, { method: "POST", json: { prompt } });
+          renderStudioVideo();
+          toast("New picture ready. Re-render to put it in the video.");
+        } catch (e) { toast(e.message, 7000); b.disabled = false; b.textContent = "New picture"; }
+      }
+    }));
+    box.appendChild(card);
+  });
+}
+
+async function saveStudio(changes) {
+  try {
+    VP = await api(`/api/studio/${encodeURIComponent(VP.id)}`, { method: "POST", json: changes });
+    $("vp-render-bar").classList.remove("hidden");
+  } catch (e) { toast(e.message, 6000); }
+}
+$("vp-title").onchange = () => saveStudio({ title: $("vp-title").value.trim() });
+for (const [id, key] of [["vp-format", "format"], ["vp-look", "look"], ["vp-cuts", "cuts"], ["vp-music", "music"]]) {
+  $(id).onchange = () => saveStudio({ options: { [key]: $(id).value } }).then(renderStudioVideo);
+}
+$("vp-captions").onchange = () => saveStudio({ options: { captions: $("vp-captions").checked } });
+$("vp-voice").onchange = () => saveStudio({ options: { voice: $("vp-voice").value, narration: !!$("vp-voice").value } });
+$("vp-add-scene").onclick = async () => {
+  VP.scenes.push({ narration: "", heading: "", bullets: [], image_prompt: VP.topic, emoji: "" });
+  await saveStudio({ scenes: VP.scenes });
+  renderScenes();
+  $("vp-scenes").lastElementChild?.querySelector('[data-f="narration"]')?.focus();
+};
+async function rerender() {
+  const r = await api(`/api/studio/${encodeURIComponent(VP.id)}/render`, { method: "POST", json: { new_pictures: $("vp-newpics").checked } });
+  $("vp-newpics").checked = false;
+  toast("Re-rendering… follow it in the sidebar.");
+  pollJobs();
+  return r;
+}
+$("vp-render").onclick = rerender;
+$("vp-rerender").onclick = rerender;
+$("vp-reveal").onclick = () => api(`/api/studio/${encodeURIComponent(VP.id)}/reveal`, { method: "POST" });
+$("vp-delete").onclick = async () => {
+  if (!confirm("Delete this video, its pictures and narration? This can't be undone.")) return;
+  await api(`/api/studio/${encodeURIComponent(VP.id)}`, { method: "DELETE" });
+  toast("Video deleted.");
+  showView("videos"); renderVideos();
+};
+
+function renderCostInto(box, runs) { renderCost({ costs: runs }, box, "nothing paid yet"); }
+
+async function renderStudioGrid() {
+  const list = (await api("/api/studio")).videos;
+  const box = $("studio-videos");
+  box.innerHTML = list.length ? "" : `<div class="card-empty">No studio videos yet. Click “+ New video”.</div>`;
+  for (const v of list) {
+    const f = state.videoFormats[v.options?.format] || { label: "", ratio: "" };
+    const card = document.createElement("div");
+    card.className = `video-card fmt-${v.options?.format}`;
+    card.innerHTML = `<button class="video-thumb" title="Open">${v.thumb ? `<img loading="lazy" src="${studioSrc(v.id, v.thumb)}" alt="">` : ""}<span class="video-play">▶</span>${v.duration ? `<span class="video-len">${fmtClock(v.duration)}</span>` : ""}</button>
+      <div class="video-meta"><b dir="auto">${escapeHtml(v.title || "Untitled")}</b><span class="muted">${escapeHtml(state.studio.styles[v.style]?.label || "")} · ${escapeHtml(f.ratio)} · ${v.scenes} scenes</span>${v.needs_render ? '<small class="muted">has changes to render</small>' : ""}</div>`;
+    card.querySelector(".video-thumb").onclick = () => openStudioVideo(v.id);
+    box.appendChild(card);
+  }
+}
 
 boot().catch((e) => toast(e.message, 8000));
 

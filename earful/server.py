@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import secrets
+from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from . import __version__, connections, episodes, localtts, online_voices, projects, video, voices
+from . import __version__, connections, episodes, images, localtts, online_voices, projects, studio, video, voices
 from .config import PROVIDER_PRESETS, episodes_dir, load_settings, save_settings
 from .llm import LLM, LLMError
 from .sources import combine, text_from_file, text_from_url
@@ -24,7 +25,7 @@ def guard():
         abort(403)  # blocks DNS-rebinding tricks
     if request.path.startswith("/api/") and request.headers.get("X-Earful-Token") != TOKEN:
         abort(403)
-    if request.path.startswith(("/audio/", "/preview/", "/video/")) and request.args.get("t") != TOKEN:
+    if request.path.startswith(("/audio/", "/preview/", "/video/", "/studio/")) and request.args.get("t") != TOKEN:
         abort(403)
 
 
@@ -41,6 +42,7 @@ def public_settings(s: dict) -> dict:
     out["has_voice_service"] = online_voices.ready(s)
     out["has_gemini_key"] = connections.has_voice_service(s, "gemini")
     out["has_azure_key"] = connections.has_voice_service(s, "azure")
+    out["has_image_service"] = any(connections.usable_image(v) for v in connections.image_services(s))
     return out
 
 
@@ -55,6 +57,9 @@ def bootstrap():
         projects=projects.list_projects(s),
         kokoro_ready=voices.kokoro_ready(),
         video_formats=video.FORMATS,
+        image_services=connections.IMAGE_SERVICES,
+        studio={"styles": studio.STYLES, "cuts": {k: v["label"] for k, v in studio.CUTS.items()},
+                "looks": {k: v["label"] for k, v in images.LOOKS.items()}},
         version=__version__,
     )
 
@@ -100,7 +105,7 @@ def openrouter_free_models():
 @app.post("/api/connections/<kind>")
 def save_connections(kind):
     """Save your AI writers or voice services: an ordered list, tried from the top. A blank key keeps the saved one."""
-    if kind not in ("writers", "voice_services"):
+    if kind not in ("writers", "voice_services", "image_services"):
         abort(404)
     s = load_settings()
     connections.save(s, kind, (request.get_json(force=True) or {}).get("list") or [])
@@ -110,7 +115,8 @@ def save_connections(kind):
 
 def _find(kind: str, cid: str) -> dict | None:
     s = load_settings()
-    found = connections.writers(s) if kind == "writers" else connections.voice_services(s)
+    found = {"writers": connections.writers, "voice_services": connections.voice_services,
+             "image_services": connections.image_services}[kind](s)
     return next((c for c in found if c["id"] == cid), None)
 
 
@@ -238,6 +244,121 @@ def generate():
     if not req.get("topic") and not sources:
         return jsonify(error="Tell Earful what the episode is about, or add some material."), 400
     return jsonify(job=episodes.start_job(req, combine(sources)))
+
+
+# ---------------------------------------------------------------- the video studio
+@app.post("/api/studio")
+def studio_create():
+    import json
+    import tempfile
+
+    req = json.loads(request.form["request"])
+    sources = []
+    for f in request.files.getlist("files"):
+        try:
+            sources.append((f.filename, text_from_file(f.filename, f.read())))
+        except Exception as exc:
+            return jsonify(error=f"Couldn't read {f.filename}: {exc}"), 400
+    for url in [u.strip() for u in req.get("urls", []) if u.strip()]:
+        try:
+            sources.append((url, text_from_url(url)))
+        except Exception as exc:
+            return jsonify(error=f"Couldn't open {url}: {exc}"), 400
+    if req.get("notes"):
+        sources.append(("Pasted notes", req["notes"]))
+    if not req.get("topic") and not sources:
+        return jsonify(error="Tell Earful what the video is about, or add some material."), 400
+    req["topic"] = req.get("topic") or "the material provided"
+    song = request.files.get("song")
+    if song and song.filename:
+        suffix = Path(song.filename).suffix.lower()[:6] or ".mp3"
+        tmp = Path(tempfile.mkstemp(suffix=suffix)[1])
+        song.save(tmp)
+        req["song_path"], req["music"] = str(tmp), "own"
+    return jsonify(job=studio.start(req, combine(sources)))
+
+
+@app.get("/api/studio")
+def studio_list():
+    return jsonify(videos=studio.list_all())
+
+
+@app.get("/api/studio/<vid>")
+def studio_get(vid):
+    meta = studio.load(vid)
+    if not meta:
+        abort(404)
+    return jsonify(meta)
+
+
+@app.post("/api/studio/<vid>")
+def studio_update(vid):
+    if not studio.load(vid):
+        abort(404)
+    return jsonify(studio.update(vid, request.get_json(force=True) or {}))
+
+
+@app.post("/api/studio/<vid>/render")
+def studio_render(vid):
+    if not studio.load(vid):
+        abort(404)
+    data = request.get_json(silent=True) or {}
+    return jsonify(job=studio.start({}, vid=vid, new_pictures=bool(data.get("new_pictures"))))
+
+
+@app.post("/api/studio/<vid>/scenes/<int:index>/picture")
+def studio_picture(vid, index):
+    meta = studio.load(vid)
+    if not meta or not 0 <= index < len(meta["scenes"]):
+        abort(404)
+    try:
+        return jsonify(studio.new_picture(vid, index, (request.get_json(silent=True) or {}).get("prompt")))
+    except Exception as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.delete("/api/studio/<vid>")
+def studio_delete(vid):
+    studio.delete(vid)
+    return jsonify(ok=True)
+
+
+@app.post("/api/studio/<vid>/reveal")
+def studio_reveal(vid):
+    import subprocess
+    import sys
+
+    meta = studio.load(vid)
+    if meta and sys.platform == "darwin":
+        target = studio.root() / vid / (meta.get("file") or "")
+        subprocess.run(["open", "-R", str(target)] if meta.get("file") else ["open", str(studio.root() / vid)])
+    return jsonify(ok=True)
+
+
+@app.get("/studio/<vid>/<path:name>")
+def studio_file(vid, name):
+    if not studio.load(vid) or ".." in name:
+        abort(404)
+    return send_from_directory(studio.root() / vid, name, conditional=True)
+
+
+@app.post("/api/test-image-service/<cid>")
+def test_image_service(cid):
+    import tempfile
+
+    svc = _find("image_services", cid)
+    if not svc:
+        abort(404)
+    out = Path(tempfile.mkstemp(suffix=".jpg")[1])
+    try:
+        if not connections.usable_image(svc):
+            raise RuntimeError("Add the API key" + (" and Account ID" if svc["service"] == "cloudflare" else "") + " first.")
+        images.generate("a friendly honeybee on a sunflower, morning light", 512, 512, 7, "illustration", out, only=svc)
+        return jsonify(ok=True)
+    except Exception as exc:
+        return jsonify(ok=False, error=str(exc))
+    finally:
+        out.unlink(missing_ok=True)
 
 
 @app.post("/api/revoice/<episode_id>")

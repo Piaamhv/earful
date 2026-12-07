@@ -28,6 +28,19 @@ VOICE_SERVICES = {
 }
 
 
+# Picture services for videos. Tried in order; Earful's own designer (no AI, offline) is always last.
+IMAGE_SERVICES = {
+    "pollinations": {"label": "Pollinations (free)", "model": "flux", "needs_key": False, "needs_account": False,
+                     "help": "Free, no key needed (about one picture every 15 s). A free key from auth.pollinations.ai makes it faster and removes the watermark."},
+    "cloudflare": {"label": "Cloudflare Workers AI (free daily)", "model": "@cf/black-forest-labs/flux-1-schnell", "needs_key": True,
+                   "needs_account": True, "help": "About 230 free pictures a day with a free account. Needs your Account ID and an API token (Workers AI)."},
+    "gemini": {"label": "Google Gemini (Nano Banana)", "model": "gemini-2.5-flash-image", "needs_key": True, "needs_account": False,
+               "help": "Best quality and follows prompts closely. About $0.02–0.04 a picture. Key from aistudio.google.com."},
+    "openai": {"label": "OpenAI", "model": "gpt-image-1", "needs_key": True, "needs_account": False,
+               "help": "High quality. Roughly $0.02–0.07 a picture. Key from platform.openai.com."},
+}
+
+
 def _id() -> str:
     return uuid.uuid4().hex[:8]
 
@@ -73,6 +86,22 @@ def voice_services(settings: dict) -> list[dict]:
     return out
 
 
+def image_services(settings: dict) -> list[dict]:
+    """Picture services, in the order they're tried. With none set up, free Pollinations is used."""
+    out = []
+    for v in settings.get("image_services") or []:
+        if isinstance(v, dict) and v.get("service") in IMAGE_SERVICES:
+            out.append({"id": v.get("id") or _id(), "service": v["service"],
+                        "model": (v.get("model") or IMAGE_SERVICES[v["service"]]["model"]).strip(),
+                        "account": (v.get("account") or "").strip(), "key": (v.get("key") or "").strip()})
+    return out
+
+
+def usable_image(v: dict) -> bool:
+    p = IMAGE_SERVICES[v["service"]]
+    return (bool(v.get("key")) or not p["needs_key"]) and (bool(v.get("account")) or not p["needs_account"])
+
+
 def usable_writer(w: dict) -> bool:
     return bool(w.get("key")) or not PROVIDER_PRESETS[w["provider"]]["needs_key"]
 
@@ -94,12 +123,14 @@ def _public(entry: dict) -> dict:
 def public(settings: dict) -> dict:
     """What the app's page may see: everything except the keys (only their last 4 characters)."""
     return {"writers": [_public(w) for w in writers(settings)],
-            "voice_services": [_public(v) for v in voice_services(settings)]}
+            "voice_services": [_public(v) for v in voice_services(settings)],
+            "image_services": [_public(v) for v in image_services(settings)]}
 
 
 def save(settings: dict, kind: str, entries: list[dict]) -> None:
     """Store the list the page sent. A blank key means "keep the saved key" for that box."""
-    old = {e["id"]: e for e in (writers(settings) if kind == "writers" else voice_services(settings))}
+    current = {"writers": writers, "voice_services": voice_services, "image_services": image_services}[kind](settings)
+    old = {e["id"]: e for e in current}
     clean = []
     for e in entries:
         if not isinstance(e, dict):
@@ -113,6 +144,12 @@ def save(settings: dict, kind: str, entries: list[dict]) -> None:
             preset = PROVIDER_PRESETS[p]
             clean.append({"id": eid, "provider": p, "model": (e.get("model") or preset["model"]).strip(),
                           "base_url": (e.get("base_url") or preset["base_url"]).strip(), "key": key})
+        elif kind == "image_services":
+            svc = e.get("service")
+            if svc not in IMAGE_SERVICES:
+                continue
+            clean.append({"id": eid, "service": svc, "model": (e.get("model") or "").strip(),
+                          "account": (e.get("account") or "").strip(), "key": key})
         else:
             svc = e.get("service")
             if svc not in VOICE_SERVICES:
