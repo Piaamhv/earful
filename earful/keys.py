@@ -81,3 +81,20 @@ def key_problem(status: int | None, text: str = "") -> bool:
 
 def label(index: int, total: int) -> str:
     return f"key {index + 1}" if total > 1 else "your key"
+
+
+_SECRET_PATTERNS = None
+
+
+def redact(text: str) -> str:
+    """Mask anything that looks like an API key or token, so it can't end up in a log, an error or the page."""
+    import re
+
+    global _SECRET_PATTERNS
+    if _SECRET_PATTERNS is None:
+        _SECRET_PATTERNS = [re.compile(p) for p in (
+            r"sk-[A-Za-z0-9_\-]{12,}", r"AIza[0-9A-Za-z_\-]{20,}", r"gh[pousr]_[A-Za-z0-9]{20,}", r"xox[baprs]-[A-Za-z0-9-]{10,}",
+            r"(?i)(key|token|secret|password|authorization)([\"'=:\s]+)(Bearer\s+|Key\s+)?[A-Za-z0-9_\-.:]{16,}")]
+    for p in _SECRET_PATTERNS:
+        text = p.sub(lambda m: (m.group(1) + m.group(2) + "•••") if m.lastindex and m.lastindex >= 2 else "•••", text)
+    return text

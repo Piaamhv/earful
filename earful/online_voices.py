@@ -228,8 +228,10 @@ def speak(text: str, voice_id: str, speed: float = 1.0, tone: str | None = None,
             except ServiceError as exc:
                 any_busy, wait = any_busy or exc.busy, max(wait, exc.wait)
                 name = f"{i + 1} ({label})" if len(services) > 1 else label
-                errors.append(f"{name}: {exc}")
-                print(f"(Voice service {name} failed: {exc})")
+                from .keys import redact
+
+                errors.append(redact(f"{name}: {exc}"))
+                print(redact(f"(Voice service {name} failed: {exc})"))
                 if i + 1 < len(services):
                     nxt = VOICE_SERVICES[services[i + 1]["service"]]["label"]
                     jobctl.status(f"· voice {i + 1} ({label}) failed, trying {i + 2} ({nxt})…")

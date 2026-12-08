@@ -397,6 +397,10 @@ def save_clip(name: str, data: bytes) -> str:
 
 
 def delete_clip(stem: str) -> None:
+    import re
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", stem or ""):
+        raise ValueError("That isn't a voice clip name.")
     if stem in GOOYA_SAMPLES:
         raise ValueError("The built-in voices can't be removed.")
     (voices_dir() / f"{stem}.wav").unlink(missing_ok=True)

@@ -587,11 +587,12 @@ function renderCost(ep, box = $("ep-cost"), none = "not tracked for episodes mad
   const unknown = runs.some((r) => !r.complete);
   const rows = runs.map((r) => {
     const lines = r.lines.map((l) => {
-      const what = l.kind === "writer" ? "Writing" : l.kind === "image" ? "Pictures" : "Voices";
+      const what = l.kind === "writer" ? "Writing" : l.kind === "image" ? "Pictures" : l.kind === "clip" ? "Clips" : "Voices";
       const name = l.model && !l.local ? `${escapeHtml(l.service)} <span class="muted">${escapeHtml(l.model)}</span>` : escapeHtml(l.service);
       let amount = "";
       if (l.kind === "writer") amount = `${l.calls} call${l.calls === 1 ? "" : "s"} · ${num(l.in)} in / ${num(l.out)} out tokens`;
       else if (l.kind === "image") amount = `${l.calls} picture${l.calls === 1 ? "" : "s"}`;
+      else if (l.kind === "clip") amount = `${l.calls} clip${l.calls === 1 ? "" : "s"} · ${Math.round(l.seconds)} s`;
       else if (!l.local) amount = `${l.calls} line${l.calls === 1 ? "" : "s"} · ${l.seconds < 90 ? Math.round(l.seconds) + " s" : Math.round(l.seconds / 60) + " min"} · ${num(l.chars)} characters`;
       const price = l.unknown ? `<span class="muted">price unknown</span>` : usd(l.usd);
       return `<div class="cost-line"><span class="cost-what">${what}</span><span class="cost-name">${name}<small>${amount}</small></span><span class="cost-usd">${price}</span></div>`;
@@ -1329,7 +1330,7 @@ $("sv-create").onclick = async () => {
 };
 
 // ------------------------------------------------------------ a studio video: watch, edit scenes, re-render
-const studioSrc = (id, name) => `/studio/${encodeURIComponent(id)}/${name}?t=${TOKEN}`;
+const studioSrc = (id, name) => `/studio/${encodeURIComponent(id)}/${String(name).split("/").map(encodeURIComponent).join("/")}?t=${TOKEN}`;
 let VP = null;
 
 async function openStudioVideo(id) {

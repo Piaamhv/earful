@@ -1,4 +1,28 @@
+# Python
 .venv/
+venv/
 __pycache__/
 *.pyc
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# macOS
 .DS_Store
+
+# Never commit secrets or personal data
+.env
+.env.*
+settings.json
+*.key
+*.pem
+*.log
+
+# Generated media and local models
+*.mp4
+*.m4a
+*.mp3
+*.wav
+*.onnx
+models/

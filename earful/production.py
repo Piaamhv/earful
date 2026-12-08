@@ -282,8 +282,10 @@ def make_clips(meta: dict, spans, progress) -> None:
             except jobctl.Cancelled:
                 raise
             except Exception as exc:
-                errors.append(str(exc)[:160])
-                print(f"(clip for shot {i + 1} failed: {exc})")
+                from .keys import redact
+
+                errors.append(redact(str(exc))[:160])
+                print(redact(f"(clip for shot {i + 1} failed: {exc})"))
         else:
             failed.append(f"shot {i + 1}: {errors[-1] if errors else 'no answer'}")
         jobctl.check()

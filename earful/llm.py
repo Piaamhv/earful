@@ -60,7 +60,9 @@ class LLM:
                 except requests.RequestException as exc:  # couldn't reach it: another provider may work
                     why, busy = f"couldn't connect ({exc.__class__.__name__})", True
                 except LLMError as exc:
-                    why, busy = str(exc), exc.retryable or exc.status is None
+                    from .keys import redact
+
+                    why, busy = redact(str(exc)), exc.retryable or exc.status is None
                 any_busy = any_busy or busy
                 name = f"{i + 1} ({_label(conn)})" if len(self.conns) > 1 else _label(conn)
                 errors.append(f"{name}: {why[:300]}")

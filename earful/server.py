@@ -24,10 +24,30 @@ def guard():
     host = (request.host or "").split(":")[0]
     if host not in ("127.0.0.1", "localhost"):
         abort(403)  # blocks DNS-rebinding tricks
-    if request.path.startswith("/api/") and request.headers.get("X-Earful-Token") != TOKEN:
+    if request.path.startswith("/api/") and not secrets.compare_digest(request.headers.get("X-Earful-Token", ""), TOKEN):
         abort(403)
-    if request.path.startswith(("/audio/", "/preview/", "/video/", "/studio/")) and request.args.get("t") != TOKEN:
+    if request.path.startswith(("/audio/", "/preview/", "/video/", "/studio/")) and not secrets.compare_digest(request.args.get("t", ""), TOKEN):
         abort(403)
+
+
+# Defence in depth: even if some text ever slipped through unescaped, the page can't run scripts from anywhere but
+# Earful itself, can't be framed by another site, and never leaks its address (with the token) to other sites.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+       "media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
+
+
+@app.after_request
+def security_headers(resp):
+    resp.headers["Content-Security-Policy"] = CSP
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    resp.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.get("/")

@@ -289,8 +289,10 @@ def generate(prompt: str, w: int, h: int, seed: int, look: str, out: Path, emoji
             except ServiceError as exc:
                 any_busy = any_busy or exc.busy
                 wait_hint = max(wait_hint, float(getattr(exc, "wait", 0) or 0))
-                errors.append(f"{label}: {exc}")
-                print(f"(Picture service {label} failed: {exc})")
+                from .keys import redact
+
+                errors.append(redact(f"{label}: {exc}"))
+                print(redact(f"(Picture service {label} failed: {exc})"))
                 if i + 1 < len(services):
                     jobctl.status(f"· pictures: {label} failed, trying {IMAGE_SERVICES[services[i + 1]['service']]['label']}…")
         if not any_busy or only or attempt == rounds - 1:

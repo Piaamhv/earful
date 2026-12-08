@@ -22,12 +22,24 @@ def text_from_file(name: str, data: bytes) -> str:
     return data.decode("utf-8", errors="replace")  # .txt, .md, .csv, code, ...
 
 
+MAX_DOWNLOAD = 25 * 1024 * 1024  # a web page or PDF bigger than this isn't read
+
+
 def text_from_url(url: str) -> str:
-    r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0 (Macintosh) Earful/0.14"})
-    r.raise_for_status()
-    if "pdf" in r.headers.get("content-type", ""):
-        return text_from_file("page.pdf", r.content)
-    return _html_to_text(r.text)
+    from urllib.parse import urlparse
+
+    if urlparse(url).scheme not in ("http", "https"):
+        raise ValueError("only web links (http:// or https://) can be read")
+    with requests.get(url, timeout=30, stream=True, headers={"User-Agent": "Mozilla/5.0 (Macintosh) Earful/0.14"}) as r:
+        r.raise_for_status()
+        data = bytearray()
+        for chunk in r.iter_content(65536):
+            data += chunk
+            if len(data) > MAX_DOWNLOAD:
+                raise ValueError("the page is larger than 25 MB")
+        if "pdf" in r.headers.get("content-type", ""):
+            return text_from_file("page.pdf", bytes(data))
+        return _html_to_text(bytes(data).decode(r.encoding or "utf-8", errors="replace"))
 
 
 def _html_to_text(html: str) -> str:

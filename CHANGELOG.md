@@ -1,5 +1,19 @@
 # Earful changelog
 
+## 0.14.1 (2026-12-08)
+
+**Earful is now open source** (MIT licence), with everything needed to set it up yourself.
+- **New README**: what you need, step-by-step install, first-time setup, where to get each API key, what things cost, troubleshooting, running from source, updating and uninstalling.
+- **New files**: `LICENSE` (MIT), `SECURITY.md` (how to report a problem privately, and how Earful protects your keys and files), `CONTRIBUTING.md` (how the code is organised and how to help), `THIRD_PARTY_NOTICES.md` (the licences of the libraries, models and voices Earful uses; note the Persian Gooya voice is non-commercial).
+- **Automatic tests**: `tests/` checks the app's protections and core logic without network or keys, and runs on GitHub for every change.
+
+**Safety hardening**
+- The local server now sends strict browser security rules (Content Security Policy, no framing, no referrer, no caching of API answers) and compares its secret token in constant time.
+- Error messages from AI, voice, picture and clip services have anything that looks like a key or token masked before they're shown or logged.
+- Web pages you add as a source must be http(s) and are capped at 25 MB.
+- Voice clip names and studio file paths are checked more strictly.
+
+
 ## 0.14.0 (2026-12-07)
 
 **New: Professional videos** (New Video → Production → Professional)
